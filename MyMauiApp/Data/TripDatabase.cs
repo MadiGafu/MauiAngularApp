@@ -5,7 +5,7 @@ namespace MyMauiApp.Data;
 
 public sealed class TripDatabase
 {
-    private const int CurrentSchemaVersion = 4;
+    private const int CurrentSchemaVersion = 7;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = true,
@@ -133,7 +133,7 @@ public sealed class TripDatabase
             version = 3;
         }
 
-        if (version == 3)
+        if (version is 3 or 4)
         {
             await using var transaction = await connection.BeginTransactionAsync();
             var migrateCommand = connection.CreateCommand();
@@ -143,8 +143,8 @@ public sealed class TripDatabase
                     Id TEXT NOT NULL,
                     TripId TEXT NOT NULL,
                     Position INTEGER NOT NULL,
-                    OsmType TEXT NOT NULL,
-                    OsmId INTEGER NOT NULL,
+                    OsmType TEXT,
+                    OsmId INTEGER,
                     Name TEXT NOT NULL,
                     Category TEXT NOT NULL,
                     Address TEXT NOT NULL,
@@ -157,6 +157,7 @@ public sealed class TripDatabase
                     WikipediaUrl TEXT,
                     PRIMARY KEY (TripId, Id),
                     UNIQUE (TripId, OsmType, OsmId),
+                    CHECK ((OsmType IS NULL) = (OsmId IS NULL)),
                     FOREIGN KEY (TripId) REFERENCES Trips(Id) ON DELETE CASCADE
                 );
 
@@ -172,11 +173,41 @@ public sealed class TripDatabase
                 DROP TABLE Places;
                 ALTER TABLE Places_New RENAME TO Places;
                 CREATE INDEX IX_Places_TripId_Position ON Places(TripId, Position);
-                PRAGMA user_version = 4;
+                PRAGMA user_version = 5;
                 """;
             await migrateCommand.ExecuteNonQueryAsync();
             await transaction.CommitAsync();
-            version = 4;
+            version = 5;
+        }
+
+        if (version == 5)
+        {
+            await using var transaction = await connection.BeginTransactionAsync();
+            var migrateCommand = connection.CreateCommand();
+            migrateCommand.Transaction = (SqliteTransaction)transaction;
+            migrateCommand.CommandText = """
+                ALTER TABLE Places ADD COLUMN VisitDate TEXT;
+                ALTER TABLE Places ADD COLUMN VisitTime TEXT CHECK (VisitTime IS NULL OR VisitDate IS NOT NULL);
+                PRAGMA user_version = 6;
+                """;
+            await migrateCommand.ExecuteNonQueryAsync();
+            await transaction.CommitAsync();
+            version = 6;
+        }
+
+        if (version == 6)
+        {
+            await using var transaction = await connection.BeginTransactionAsync();
+            var migrateCommand = connection.CreateCommand();
+            migrateCommand.Transaction = (SqliteTransaction)transaction;
+            migrateCommand.CommandText = """
+                ALTER TABLE Places ADD COLUMN WikimediaFile TEXT;
+                ALTER TABLE Places ADD COLUMN PhotoJson TEXT;
+                PRAGMA user_version = 7;
+                """;
+            await migrateCommand.ExecuteNonQueryAsync();
+            await transaction.CommitAsync();
+            return;
         }
 
         if (version == CurrentSchemaVersion)
@@ -213,8 +244,8 @@ public sealed class TripDatabase
                 Id TEXT NOT NULL,
                 TripId TEXT NOT NULL,
                 Position INTEGER NOT NULL,
-                OsmType TEXT NOT NULL,
-                OsmId INTEGER NOT NULL,
+                OsmType TEXT,
+                OsmId INTEGER,
                 Name TEXT NOT NULL,
                 Category TEXT NOT NULL,
                 Address TEXT NOT NULL,
@@ -225,8 +256,13 @@ public sealed class TripDatabase
                 WikipediaTitle TEXT,
                 WikipediaExtract TEXT,
                 WikipediaUrl TEXT,
+                VisitDate TEXT,
+                VisitTime TEXT CHECK (VisitTime IS NULL OR VisitDate IS NOT NULL),
+                WikimediaFile TEXT,
+                PhotoJson TEXT,
                 PRIMARY KEY (TripId, Id),
                 UNIQUE (TripId, OsmType, OsmId),
+                CHECK ((OsmType IS NULL) = (OsmId IS NULL)),
                 FOREIGN KEY (TripId) REFERENCES Trips(Id) ON DELETE CASCADE
             );
 
@@ -244,7 +280,7 @@ public sealed class TripDatabase
             CREATE INDEX IF NOT EXISTS IX_Tasks_TripId_Position
                 ON Tasks(TripId, Position);
 
-            PRAGMA user_version = 4;
+            PRAGMA user_version = 7;
             """;
         await schemaCommand.ExecuteNonQueryAsync();
     }
@@ -318,18 +354,18 @@ public sealed class TripDatabase
                 insertPlace.CommandText = """
                     INSERT INTO Places (
                         Id, TripId, Position, OsmType, OsmId, Name, Category, Address, Latitude, Longitude,
-                        WikipediaPageTitle, WikidataId, WikipediaTitle, WikipediaExtract, WikipediaUrl
+                        WikipediaPageTitle, WikidataId, WikipediaTitle, WikipediaExtract, WikipediaUrl, VisitDate, VisitTime, WikimediaFile, PhotoJson
                     )
                     VALUES (
                         $id, $tripId, $position, $osmType, $osmId, $name, $category, $address, $latitude,
-                        $longitude, $wikipediaPageTitle, $wikidataId, $wikipediaTitle, $wikipediaExtract, $wikipediaUrl
+                        $longitude, $wikipediaPageTitle, $wikidataId, $wikipediaTitle, $wikipediaExtract, $wikipediaUrl, $visitDate, $visitTime, $wikimediaFile, $photo
                     );
                     """;
                 insertPlace.Parameters.AddWithValue("$id", place.Id);
                 insertPlace.Parameters.AddWithValue("$tripId", trip.Id);
                 insertPlace.Parameters.AddWithValue("$position", index);
-                insertPlace.Parameters.AddWithValue("$osmType", place.OsmType);
-                insertPlace.Parameters.AddWithValue("$osmId", place.OsmId);
+                insertPlace.Parameters.AddWithValue("$osmType", (object?)place.OsmType ?? DBNull.Value);
+                insertPlace.Parameters.AddWithValue("$osmId", (object?)place.OsmId ?? DBNull.Value);
                 insertPlace.Parameters.AddWithValue("$name", place.Name);
                 insertPlace.Parameters.AddWithValue("$category", place.Category);
                 insertPlace.Parameters.AddWithValue("$address", place.Address);
@@ -340,6 +376,12 @@ public sealed class TripDatabase
                 insertPlace.Parameters.AddWithValue("$wikipediaTitle", (object?)place.Wikipedia?.Title ?? DBNull.Value);
                 insertPlace.Parameters.AddWithValue("$wikipediaExtract", (object?)place.Wikipedia?.Extract ?? DBNull.Value);
                 insertPlace.Parameters.AddWithValue("$wikipediaUrl", (object?)place.Wikipedia?.Url ?? DBNull.Value);
+                insertPlace.Parameters.AddWithValue("$visitDate", (object?)place.VisitDate ?? DBNull.Value);
+                insertPlace.Parameters.AddWithValue("$visitTime", (object?)place.VisitTime ?? DBNull.Value);
+                insertPlace.Parameters.AddWithValue("$wikimediaFile", (object?)place.WikimediaFile ?? DBNull.Value);
+                insertPlace.Parameters.AddWithValue("$photo", place.Photo is null
+                    ? DBNull.Value
+                    : JsonSerializer.Serialize(place.Photo, JsonOptions));
                 await insertPlace.ExecuteNonQueryAsync();
             }
 
@@ -412,7 +454,7 @@ public sealed class TripDatabase
             var places = connection.CreateCommand();
             places.CommandText = """
                 SELECT Id, OsmType, OsmId, Name, Category, Address, Latitude, Longitude,
-                       WikipediaPageTitle, WikidataId, WikipediaTitle, WikipediaExtract, WikipediaUrl
+                       WikipediaPageTitle, WikidataId, WikipediaTitle, WikipediaExtract, WikipediaUrl, VisitDate, VisitTime, WikimediaFile, PhotoJson
                 FROM Places WHERE TripId = $tripId ORDER BY Position;
                 """;
             places.Parameters.AddWithValue("$tripId", trip.Id);
@@ -423,8 +465,8 @@ public sealed class TripDatabase
                     var place = new PlaceDto
                     {
                         Id = reader.GetString(0),
-                        OsmType = reader.GetString(1),
-                        OsmId = reader.GetInt64(2),
+                        OsmType = reader.IsDBNull(1) ? null : reader.GetString(1),
+                        OsmId = reader.IsDBNull(2) ? null : reader.GetInt64(2),
                         Name = reader.GetString(3),
                         Category = reader.GetString(4),
                         Address = reader.GetString(5),
@@ -432,6 +474,11 @@ public sealed class TripDatabase
                         Longitude = reader.GetDouble(7),
                         WikipediaPageTitle = reader.IsDBNull(8) ? null : reader.GetString(8),
                         WikidataId = reader.IsDBNull(9) ? null : reader.GetString(9),
+                        VisitDate = reader.IsDBNull(13) ? null : reader.GetString(13),
+                        VisitTime = reader.IsDBNull(14) ? null : reader.GetString(14),
+                        WikimediaFile = reader.IsDBNull(15) ? null : reader.GetString(15),
+                        Photo = reader.IsDBNull(16) ? null
+                            : JsonSerializer.Deserialize<PlacePhotoDto>(reader.GetString(16), JsonOptions),
                     };
                     if (!reader.IsDBNull(10))
                     {
@@ -499,16 +546,29 @@ public sealed class TripDatabase
     private sealed class PlaceDto
     {
         public string Id { get; set; } = string.Empty;
-        public string OsmType { get; set; } = string.Empty;
-        public long OsmId { get; set; }
+        public string? OsmType { get; set; }
+        public long? OsmId { get; set; }
         public string Name { get; set; } = string.Empty;
         public string Category { get; set; } = string.Empty;
         public string Address { get; set; } = string.Empty;
         public double Latitude { get; set; }
         public double Longitude { get; set; }
+        public string? VisitDate { get; set; }
+        public string? VisitTime { get; set; }
+        public string? WikimediaFile { get; set; }
+        public PlacePhotoDto? Photo { get; set; }
         public string? WikipediaPageTitle { get; set; }
         public string? WikidataId { get; set; }
         public WikipediaDto? Wikipedia { get; set; }
+    }
+
+    private sealed class PlacePhotoDto
+    {
+        public string Url { get; set; } = string.Empty;
+        public string Source { get; set; } = string.Empty;
+        public string Author { get; set; } = string.Empty;
+        public string License { get; set; } = string.Empty;
+        public string? LicenseUrl { get; set; }
     }
 
     private sealed class WikipediaDto

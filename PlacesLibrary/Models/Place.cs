@@ -36,6 +36,12 @@ public sealed class Place
 
     [JsonPropertyName("namedetails")]
     public Dictionary<string, string>? NameDetails { get; init; }
+
+    [JsonPropertyName("osmUrl")]
+    public string OsmUrl => $"https://www.openstreetmap.org/{OsmType}/{OsmId}";
+
+    [JsonPropertyName("wikipedia")]
+    public WikipediaSummary? Wikipedia { get; internal set; }
 }
 
 public sealed class PlaceExtraTags
@@ -45,4 +51,10 @@ public sealed class PlaceExtraTags
 
     [JsonPropertyName("wikidata")]
     public string? Wikidata { get; init; }
+
+    [JsonPropertyName("wikimedia_commons")]
+    public string? WikimediaCommons { get; init; }
+
+    [JsonPropertyName("image")]
+    public string? Image { get; init; }
 }

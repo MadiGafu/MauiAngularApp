@@ -20,6 +20,6 @@ describe('App', () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('aside h3')?.textContent).toContain('Plánovač itinerářů');
+    expect(compiled.querySelector('header a')?.textContent).toContain('Plánovač itinerářů');
   });
 });

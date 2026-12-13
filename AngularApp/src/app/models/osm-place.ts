@@ -11,8 +11,12 @@ export interface OsmSearchResult {
   extratags?: {
     wikipedia?: string;
     wikidata?: string;
+    wikimedia_commons?: string;
+    image?: string;
   };
   namedetails?: Record<string, string>;
+  osmUrl?: string;
+  wikipedia?: WikipediaSummary | null;
 }
 
 export interface TripCity {
@@ -30,16 +34,28 @@ export interface TripCity {
 
 export interface ItineraryPlace {
   id: string;
-  osmType: string;
-  osmId: number;
+  osmType?: string | null;
+  osmId?: number | null;
   name: string;
   category: string;
   address: string;
   latitude: number;
   longitude: number;
+  visitDate?: string | null;
+  visitTime?: string | null;
   wikipediaPageTitle?: string;
   wikidataId?: string;
   wikipedia?: WikipediaSummary;
+  wikimediaFile?: string | null;
+  photo?: PlacePhoto | null;
+}
+
+export interface PlacePhoto {
+  url: string;
+  source: string;
+  author: string;
+  license: string;
+  licenseUrl?: string | null;
 }
 
 export interface WikipediaSummary {

@@ -1,21 +1,20 @@
 import { Component } from '@angular/core';
 import { Router, RouterModule } from '@angular/router';
+import { IconComponent } from '../ui/icon.component';
 import { TripStore } from '../store/trip.store';
 
 @Component({
   selector: 'trip-list',
   standalone: true,
-  imports: [RouterModule],
+  imports: [RouterModule, IconComponent],
   template: `
     <section class="projects-page">
       <header class="projects-header">
         <div>
-          <p class="eyebrow">PLÁNOVAČ CEST</p>
-          <h1>Moje projekty</h1>
-          <p class="projects-intro">Vytvářejte výlety, plánujte místa a mějte vše na jednom místě.</p>
+          <h1>Moje cesty</h1>
         </div>
-        <button class="primary-button" (click)="create()" [disabled]="store.loading() || isCreating">
-          {{ isCreating ? 'Vytvářím…' : '+ Nový projekt' }}
+        <button class="primary-button with-icon" (click)="create()" [disabled]="store.loading() || isCreating">
+          <app-icon name="plus" /> {{ isCreating ? 'Vytvářím…' : 'Nová cesta' }}
         </button>
       </header>
 
@@ -43,13 +42,13 @@ import { TripStore } from '../store/trip.store';
                   {{ trip.description || 'Krátký popis zatím nebyl přidán.' }}
                 </p>
                 <div class="project-actions">
-                  <a class="primary-button" [routerLink]="['/trip', trip.id]">Upravit projekt</a>
+                  <a class="primary-button with-icon" [routerLink]="['/trip', trip.id]"><app-icon name="plan" /> Otevřít plán</a>
                   <button
-                    class="secondary-button"
+                    class="secondary-button with-icon quiet-danger"
                     (click)="del(trip.id)"
                     [disabled]="store.loading()"
                     [attr.aria-label]="'Odstranit projekt ' + trip.title"
-                  >Odstranit</button>
+                  ><app-icon name="remove" /> Odstranit</button>
                 </div>
               </div>
             </article>
@@ -57,11 +56,11 @@ import { TripStore } from '../store/trip.store';
         </div>
       } @else {
         <div class="projects-empty">
-          <div class="empty-illustration" aria-hidden="true">✦</div>
+          <div class="empty-illustration" aria-hidden="true"><app-icon name="plan" /></div>
           <h2>Začněte plánovat svou další cestu</h2>
           <p>Založte projekt a přidejte termín, popis i místa, která chcete navštívit.</p>
-          <button class="primary-button" (click)="create()" [disabled]="isCreating">
-            {{ isCreating ? 'Vytvářím…' : 'Vytvořit první projekt' }}
+          <button class="primary-button with-icon" (click)="create()" [disabled]="isCreating">
+            <app-icon name="plus" /> {{ isCreating ? 'Vytvářím…' : 'Vytvořit první projekt' }}
           </button>
         </div>
       }
@@ -69,7 +68,7 @@ import { TripStore } from '../store/trip.store';
   `,
 })
 export class TripListComponent {
-  readonly defaultCover = '/trip-cover.svg';
+  readonly defaultCover = 'trip-cover.svg';
   storageError = '';
   isCreating = false;
 

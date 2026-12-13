@@ -2,14 +2,12 @@
 using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
 using MyMauiApp.Data;
-using PlacesLibrary.Models;
+using PlacesLibrary.Providers;
 using PlacesLibrary.Services;
 using System.Diagnostics;
-using System.Net;
-using System.Text;
 using System.Text.Json;
 #if WINDOWS
-using Microsoft.UI.Xaml.Controls;
+using WebView2 = Microsoft.UI.Xaml.Controls.WebView2;
 using Microsoft.Web.WebView2.Core;
 #endif
 
@@ -18,24 +16,35 @@ namespace MyMauiApp;
 public partial class MainPage : ContentPage
 {
     private static readonly JsonSerializerOptions BridgeJsonOptions = new(JsonSerializerDefaults.Web);
+#if WINDOWS
+    private readonly WebView webView = new();
+#else
+    private readonly HybridWebView webView = new();
+#endif
     private readonly TripDatabase _tripDatabase;
-    private readonly PlaceAggregator _placeAggregator;
+    private readonly NominatimProvider _nominatim;
+    private readonly PlaceAggregator _places;
+    private readonly WikipediaProvider _wikipedia;
 
-    public MainPage(TripDatabase tripDatabase, PlaceAggregator placeAggregator)
+    public MainPage(TripDatabase tripDatabase, NominatimProvider nominatim, WikipediaProvider wikipedia, PlaceAggregator places)
     {
         _tripDatabase = tripDatabase;
-        _placeAggregator = placeAggregator;
+        _nominatim = nominatim;
+        _places = places;
+        _wikipedia = wikipedia;
         InitializeComponent();
-#if ANDROID
-        webView.Source = "file:///android_asset/wwwroot/index.html";
-#elif IOS || MACCATALYST
-        var indexPath = Path.Combine(FileSystem.AppPackageDirectory, "wwwroot", "index.html");
-        webView.Source = new Uri(indexPath).AbsoluteUri;
+#if WINDOWS
+        webView.Loaded += OnWebViewLoaded;
+        webView.Navigated += OnWebViewNavigated;
+#else
+        webView.RawMessageReceived += async (_, args) =>
+            await MainThread.InvokeOnMainThreadAsync(() => HandleMessageAsync(args.Message));
 #endif
+        webViewHost.Children.Insert(0, webView);
     }
 
 #if WINDOWS
-    private async void OnWebViewLoaded(object sender, EventArgs e)
+    private async void OnWebViewLoaded(object? sender, EventArgs e)
     {
         try
         {
@@ -54,8 +63,6 @@ public partial class MainPage : ContentPage
             await platformView.EnsureCoreWebView2Async();
             platformView.CoreWebView2.Settings.UserAgent +=
                 " MauiAngularApp/1.0 (+https://github.com/MadiGafu/MauiAngularApp)";
-            await platformView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                "window.__IS_MAUI_WEBVIEW__ = true;");
             platformView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "appassets.example",
                 assetsDirectory,
@@ -66,29 +73,76 @@ public partial class MainPage : ContentPage
                 "tripimages.example",
                 tripImagesDirectory,
                 CoreWebView2HostResourceAccessKind.Allow);
+            platformView.CoreWebView2.WebMessageReceived -= OnWindowsMessageReceived;
+            platformView.CoreWebView2.WebMessageReceived += OnWindowsMessageReceived;
+            platformView.CoreWebView2.NavigationStarting -= OnWindowsNavigationStarting;
+            platformView.CoreWebView2.NavigationStarting += OnWindowsNavigationStarting;
+            platformView.CoreWebView2.NewWindowRequested -= OnWindowsNewWindowRequested;
+            platformView.CoreWebView2.NewWindowRequested += OnWindowsNewWindowRequested;
             webView.Source = "https://appassets.example/index.html";
         }
         catch (Exception ex)
         {
-            ShowLoader(false);
             webViewError.Text = $"Nepodařilo se připravit rozhraní: {ex.Message}";
             webViewError.IsVisible = true;
         }
     }
-#endif
 
-    private static string JsString(string s) => JsonSerializer.Serialize(s);
-
-    // MAUI -> Angular notify
-    private async void OnSendToAngularClicked(object sender, EventArgs e)
+    private async void OnWindowsMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        var payload = new { type = "notify", payload = new { text = "Pozdrav z aplikace MAUI." } };
-        await SendStructuredToAngular(payload);
+        if (IsAppAddress(args.Source))
+        {
+            await HandleMessageAsync(args.TryGetWebMessageAsString());
+        }
     }
+
+    private async void OnWindowsNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
+    {
+        if (IsAppAddress(args.Uri)) return;
+
+        args.Cancel = true;
+        await OpenExternalLinkAsync(args.Uri);
+    }
+
+    private async void OnWindowsNewWindowRequested(CoreWebView2 sender, CoreWebView2NewWindowRequestedEventArgs args)
+    {
+        args.Handled = true;
+        await OpenExternalLinkAsync(args.Uri);
+    }
+
+    private static bool IsAppAddress(string? address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.Host == "appassets.example"
+        && uri.IsDefaultPort;
+
+    private void OnWebViewNavigated(object? sender, WebNavigatedEventArgs args)
+    {
+        webViewError.IsVisible = args.Result != WebNavigationResult.Success;
+        webViewError.Text = "Nepodařilo se načíst rozhraní aplikace.";
+    }
+#endif
 
     private void OnRefreshClicked(object sender, EventArgs e)
     {
+#if WINDOWS
         webView.Reload();
+#elif ANDROID
+        (webView.Handler?.PlatformView as Android.Webkit.WebView)?.Reload();
+#elif IOS || MACCATALYST
+        (webView.Handler?.PlatformView as WebKit.WKWebView)?.Reload();
+#endif
+    }
+
+    private static Task<bool> OpenExternalLinkAsync(string? address)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return Task.FromResult(false);
+        }
+
+        return Browser.Default.OpenAsync(uri, BrowserLaunchMode.External);
     }
 
     private async void OnOpenDatabaseFolderClicked(object sender, EventArgs e)
@@ -129,228 +183,74 @@ public partial class MainPage : ContentPage
 #endif
     }
 
-    private void ShowLoader(bool on)
+    private async Task HandleMessageAsync(string? json)
     {
-        spinner.IsVisible = spinner.IsRunning = on;
-    }
-
-    private async void OnWebViewNavigated(object sender, WebNavigatedEventArgs e)
-    {
-        ShowLoader(false);
-        if (e.Result != WebNavigationResult.Success)
-        {
-            webViewError.Text = $"Nepodařilo se načíst rozhraní ({e.Result}).";
-            webViewError.IsVisible = true;
-            return;
-        }
-
-        webViewError.IsVisible = false;
-        await webView.EvaluateJavaScriptAsync("window.__IS_MAUI_WEBVIEW__ = true");
-    }
-
-    private async void OnWebViewNavigating(object sender, WebNavigatingEventArgs e)
-    {
-        var url = e.Url ?? string.Empty;
-
-        if (!url.StartsWith("maui://", StringComparison.OrdinalIgnoreCase))
-        {
-            ShowLoader(true);
-            return;
-        }
-
-        e.Cancel = true;
+        if (string.IsNullOrWhiteSpace(json)) return;
 
         string? requestId = null;
-        string? requestType = null;
         try
         {
-            var base64url = ExtractHostPayload(url);
-            if (string.IsNullOrWhiteSpace(base64url))
-            {
-                await SendStructuredToAngular(new { type = "notify", payload = new { text = "Chyba MAUI: prázdná zpráva." } });
-                return;
-            }
-
-            var json = FromBase64Url(base64url);
-
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            requestType = root.GetProperty("type").GetString();
-            requestId = root.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
-
-            switch (requestType)
-            {
-                case "ping":
-                    await SendStructuredToAngular(new { type = "pong", id = requestId, payload = new { serverTime = DateTime.UtcNow.ToString("u") } });
-                    break;
-
-                case "getDevice":
-                    await SendStructuredToAngular(new
-                    {
-                        type = "deviceInfo",
-                        id = requestId,
-                        payload = new { platform = DeviceInfo.Platform.ToString(), osVersion = DeviceInfo.VersionString }
-                    });
-                    break;
-
-                case "databaseRequest":
-                    if (string.IsNullOrWhiteSpace(requestId))
-                    {
-                        throw new JsonException("Databázový požadavek neobsahuje ID.");
-                    }
-                    if (!IsTrustedAppPage())
-                    {
-                        throw new UnauthorizedAccessException("Databázi mohou používat pouze lokální stránky aplikace.");
-                    }
-                    await HandleDatabaseRequest(requestId, root.GetProperty("payload"));
-                    break;
-
-                case "notify":
-                    await SendStructuredToAngular(new { type = "notify", payload = new { text = "MAUI: zpráva byla přijata." } });
-                    break;
-
-                default:
-                    await SendStructuredToAngular(new { type = "notify", payload = new { text = $"MAUI: neznámý typ zprávy '{requestType}'." } });
-                    break;
-            }
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            requestId = root.GetProperty("id").GetString();
+            if (string.IsNullOrWhiteSpace(requestId)) return;
+            var result = await HandleRequestAsync(root.GetProperty("payload"));
+            SendToAngular(new { id = requestId, payload = new { result } });
         }
         catch (Exception ex)
         {
-            if (requestType == "databaseRequest" && !string.IsNullOrWhiteSpace(requestId))
+            if (requestId is not null)
             {
-                await SendStructuredToAngular(new
-                {
-                    type = "databaseResponse",
-                    id = requestId,
-                    payload = new { error = ex.Message },
-                });
-            }
-            else
-            {
-                await SendStructuredToAngular(new { type = "notify", payload = new { text = $"Chyba MAUI: {ex.Message}" } });
+                SendToAngular(new { id = requestId, payload = new { error = ex.Message } });
             }
         }
     }
 
-    private async Task HandleDatabaseRequest(string requestId, JsonElement payload)
+    private async Task<object?> HandleRequestAsync(JsonElement payload)
     {
         var action = payload.GetProperty("action").GetString();
         switch (action)
         {
             case "initialize":
-            {
-                var legacyTrips = payload.GetProperty("legacyTripsJson").GetString()
-                    ?? throw new JsonException("Chybí data pro migraci itinerářů.");
-                var tripsJson = await _tripDatabase.InitializeAndLoadAsync(legacyTrips);
-                using var tripsDocument = JsonDocument.Parse(tripsJson);
-                await SendStructuredToAngular(new
-                {
-                    type = "databaseResponse",
-                    id = requestId,
-                    payload = new { result = tripsDocument.RootElement },
-                });
-                break;
-            }
+                return JsonSerializer.Deserialize<JsonElement>(
+                    await _tripDatabase.InitializeAndLoadAsync(RequiredText(payload, "legacyTripsJson")));
             case "saveTrips":
                 await _tripDatabase.SaveTripsAsync(payload.GetProperty("trips").GetRawText());
-                await SendStructuredToAngular(new
-                {
-                    type = "databaseResponse",
-                    id = requestId,
-                    payload = new { result = true },
-                });
-                break;
+                return true;
             case "deleteTrip":
-                await _tripDatabase.DeleteTripAsync(payload.GetProperty("tripId").GetString()
-                    ?? throw new JsonException("Chybí ID itineráře."));
-                await SendStructuredToAngular(new
-                {
-                    type = "databaseResponse",
-                    id = requestId,
-                    payload = new { result = true },
-                });
-                break;
+                await _tripDatabase.DeleteTripAsync(RequiredText(payload, "tripId"));
+                return true;
             case "pickTripImage":
-            {
-                var imageUrl = await PickTripImageAsync();
-                await SendStructuredToAngular(new
-                {
-                    type = "databaseResponse",
-                    id = requestId,
-                    payload = new { result = imageUrl },
-                });
-                break;
-            }
-            case "searchCities":
-            {
-                var query = payload.GetProperty("query").GetString()
-                    ?? throw new JsonException("Chybí název hledaného města.");
-                var result = await _placeAggregator.SearchCitiesAsync(query);
-                await SendStructuredToAngular(new
-                {
-                    type = "databaseResponse",
-                    id = requestId,
-                    payload = new { result },
-                });
-                break;
-            }
+                return await PickTripImageAsync();
             case "searchPlaces":
-            {
-                var criteria = new PlaceSearchCriteria
-                {
-                    Query = payload.GetProperty("query").GetString()
-                        ?? throw new JsonException("Chybí název hledaného místa."),
-                    CityName = payload.GetProperty("cityName").GetString()
-                        ?? throw new JsonException("Chybí název vybraného města."),
-                    South = payload.GetProperty("south").GetDouble(),
-                    North = payload.GetProperty("north").GetDouble(),
-                    West = payload.GetProperty("west").GetDouble(),
-                    East = payload.GetProperty("east").GetDouble(),
-                };
-                var result = await _placeAggregator.SearchPlacesAsync(criteria);
-                await SendStructuredToAngular(new
-                {
-                    type = "databaseResponse",
-                    id = requestId,
-                    payload = new { result },
-                });
-                break;
-            }
+                return await _places.SearchAsync(RequiredText(payload, "query"));
+            case "findPlaceWikipedia":
+                return await _places.FindWikipediaAsync(
+                    RequiredText(payload, "name"), OptionalText(payload, "wikipediaPageTitle"),
+                    OptionalText(payload, "osmType"),
+                    payload.TryGetProperty("osmId", out var osmId) && osmId.ValueKind == JsonValueKind.Number
+                        ? osmId.GetInt64() : null);
+            case "openExternal":
+                return await OpenExternalLinkAsync(RequiredText(payload, "url"));
             case "findLinkedWikipediaTitle":
-            {
-                var osmType = payload.GetProperty("osmType").GetString()
-                    ?? throw new JsonException("Chybí typ OSM objektu.");
-                var osmId = payload.GetProperty("osmId").GetInt64();
-                var result = await _placeAggregator.FindLinkedWikipediaTitleAsync(osmType, osmId);
-                await SendStructuredToAngular(new
-                {
-                    type = "databaseResponse",
-                    id = requestId,
-                    payload = new { result },
-                });
-                break;
-            }
+                return await _nominatim.FindLinkedCzechWikipediaTitleAsync(
+                    RequiredText(payload, "osmType"), payload.GetProperty("osmId").GetInt64());
             case "findWikipediaSummary":
-            {
-                var placeName = payload.GetProperty("placeName").GetString()
-                    ?? throw new JsonException("Chybí název místa.");
                 var linkedPageTitle = payload.TryGetProperty("linkedPageTitle", out var linkedPage)
                     ? linkedPage.GetString()
                     : null;
-                var result = await _placeAggregator.FindWikipediaSummaryAsync(placeName, linkedPageTitle);
-                await SendStructuredToAngular(new
-                {
-                    type = "databaseResponse",
-                    id = requestId,
-                    payload = new { result },
-                });
-                break;
-            }
+                return await _wikipedia.FindSummaryAsync(
+                    RequiredText(payload, "placeName"), linkedPageTitle);
             default:
-                throw new JsonException($"Neznámá databázová operace '{action}'.");
+                throw new JsonException($"Neznámý požadavek: {action}.");
         }
     }
+
+    private static string RequiredText(JsonElement payload, string property) =>
+        payload.GetProperty(property).GetString() ?? throw new JsonException($"Chybí hodnota {property}.");
+
+    private static string? OptionalText(JsonElement payload, string property) =>
+        payload.TryGetProperty(property, out var value) ? value.GetString() : null;
 
     private static async Task<string?> PickTripImageAsync()
     {
@@ -402,26 +302,29 @@ public partial class MainPage : ContentPage
 
         try
         {
-            await using var destination = new FileStream(
+            await using (var destination = new FileStream(
                 temporaryPath,
                 FileMode.CreateNew,
                 FileAccess.Write,
                 FileShare.None,
                 81920,
-                useAsync: true);
-            var buffer = new byte[81920];
-            long totalBytes = 0;
-            int bytesRead;
-            while ((bytesRead = await source.ReadAsync(buffer)) > 0)
+                useAsync: true))
             {
-                totalBytes += bytesRead;
-                if (totalBytes > maximumImageSize)
+                var buffer = new byte[81920];
+                long totalBytes = 0;
+                int bytesRead;
+                while ((bytesRead = await source.ReadAsync(buffer)) > 0)
                 {
-                    throw new InvalidOperationException("Obrázek je příliš velký. Maximální velikost je 12 MB.");
+                    totalBytes += bytesRead;
+                    if (totalBytes > maximumImageSize)
+                    {
+                        throw new InvalidOperationException("Obrázek je příliš velký. Maximální velikost je 12 MB.");
+                    }
+                    await destination.WriteAsync(buffer.AsMemory(0, bytesRead));
                 }
-                await destination.WriteAsync(buffer.AsMemory(0, bytesRead));
+                await destination.FlushAsync();
+
             }
-            await destination.FlushAsync();
 
             File.Move(temporaryPath, destinationPath);
             return $"https://tripimages.example/{Uri.EscapeDataString(fileName)}";
@@ -436,52 +339,17 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private bool IsTrustedAppPage()
+    private void SendToAngular(object response)
     {
+        var json = JsonSerializer.Serialize(response, BridgeJsonOptions);
 #if WINDOWS
-        var source = (webView.Handler?.PlatformView as WebView2)?.CoreWebView2?.Source;
-        return Uri.TryCreate(source, UriKind.Absolute, out var uri)
-            && uri.Scheme == Uri.UriSchemeHttps
-            && uri.Host.Equals("appassets.example", StringComparison.OrdinalIgnoreCase);
+        var platformView = webView.Handler?.PlatformView as WebView2;
+        if (IsAppAddress(platformView?.CoreWebView2?.Source))
+        {
+            platformView!.CoreWebView2.PostWebMessageAsString(json);
+        }
 #else
-        return webView.Source is UrlWebViewSource localPage
-            && Uri.TryCreate(localPage.Url, UriKind.Absolute, out var uri)
-            && uri.IsFile;
+        webView.SendRawMessage(json);
 #endif
-    }
-
-    private async Task SendStructuredToAngular(object obj)
-    {
-        var json = JsonSerializer.Serialize(obj, BridgeJsonOptions);
-        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
-        await webView.EvaluateJavaScriptAsync($"angularReceiveStructured({JsString(b64)})");
-    }
-
-    private static string ExtractHostPayload(string url)
-    {
-        const string prefix = "maui://request/";
-        if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return string.Empty;
-        }
-
-        var payload = url[prefix.Length..];
-        var end = payload.IndexOfAny(new[] { '?', '#' });
-        if (end >= 0)
-        {
-            payload = payload[..end];
-        }
-        return WebUtility.UrlDecode(payload);
-    }
-
-    private static string FromBase64Url(string base64url)
-    {
-        var b64 = base64url.Replace('-', '+').Replace('_', '/');
-        var pad = b64.Length % 4;
-        if (pad == 2) b64 += "==";
-        else if (pad == 3) b64 += "=";
-        else if (pad == 1) throw new FormatException("Invalid base64url length");
-        var bytes = Convert.FromBase64String(b64);
-        return Encoding.UTF8.GetString(bytes);
     }
 }

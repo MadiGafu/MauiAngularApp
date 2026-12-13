@@ -28,7 +28,6 @@ public static class MauiProgram
             return client;
         });
         builder.Services.AddSingleton<NominatimProvider>();
-        builder.Services.AddSingleton<IPlaceProvider, OverpassProvider>();
         builder.Services.AddSingleton<WikipediaProvider>();
         builder.Services.AddSingleton<PlaceAggregator>();
         builder.Services.AddSingleton<MainPage>();

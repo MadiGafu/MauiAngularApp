@@ -62,6 +62,8 @@ describe('Itinerary workflow', () => {
     context.fillRect(0, 0, canvas.width, canvas.height);
     const imageBlob = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), 'image/png'));
     const imageFile = new File([imageBlob], 'cover.png', { type: 'image/png' });
+    editor.section = 'settings';
+    harness.fixture.detectChanges();
     const fileInput = harness.routeNativeElement!.querySelector<HTMLInputElement>('input[type="file"]')!;
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(imageFile);
@@ -151,7 +153,6 @@ describe('Itinerary workflow', () => {
       lat: '50.091',
       lon: '14.401',
     };
-    spyOn(bridge, 'searchCities').and.resolveTo([place]);
     spyOn(bridge, 'searchPlaces').and.resolveTo([place]);
     spyOn(bridge, 'findWikipediaSummary').and.resolveTo({
       title: 'Pražský hrad',
@@ -160,24 +161,8 @@ describe('Itinerary workflow', () => {
     });
 
     const osm = TestBed.inject(OpenStreetMapService);
-    const city = {
-      osmType: 'relation',
-      osmId: 1,
-      name: 'Praha',
-      address: 'Praha, Česko',
-      latitude: 50.08,
-      longitude: 14.43,
-      boundingBox: [50, 50.2, 14.2, 14.7] as [number, number, number, number],
-    };
-    expect(await osm.searchCities('Praha')).toEqual([place]);
-    expect(await osm.searchWithinCity('hrad', city)).toEqual([place]);
-    expect(bridge.searchCities).toHaveBeenCalledWith('Praha');
-    expect(bridge.searchPlaces).toHaveBeenCalledWith('hrad', 'Praha', {
-      south: 50,
-      north: 50.2,
-      west: 14.2,
-      east: 14.7,
-    });
+    expect(await osm.search('Pražský hrad')).toEqual([place]);
+    expect(bridge.searchPlaces).toHaveBeenCalledWith('Pražský hrad');
 
     const summary = await TestBed.inject(WikipediaService).findSummary('Pražský hrad');
     expect(summary?.title).toBe('Pražský hrad');
@@ -192,23 +177,14 @@ describe('Itinerary workflow', () => {
     const places = TestBed.inject(OpenStreetMapService);
     spyOn(console, 'error');
     let rejectSearch!: (error: Error) => void;
-    spyOn(places, 'searchWithinCity').and.returnValue(
+    spyOn(places, 'search').and.returnValue(
       new Promise((_resolve, reject) => { rejectSearch = reject; }),
     );
-    editor.trip!.city = {
-      osmType: 'relation',
-      osmId: 1,
-      name: 'Praha',
-      address: 'Praha, Česko',
-      latitude: 50.08,
-      longitude: 14.43,
-      boundingBox: [50, 50.2, 14.2, 14.7],
-    };
     editor.placeQuery = 'hrad';
     const search = editor.searchPlaces();
 
     expect(editor.isSearching).toBeTrue();
-    expect(editor.searchMessage).toContain('náhradní vyhledávání');
+    expect(editor.searchMessage).toContain('Hledám v OpenStreetMap');
 
     rejectSearch(new Error('Vyhledávání míst je momentálně přetížené. Zkuste to prosím za chvíli.'));
     await search;
@@ -216,6 +192,61 @@ describe('Itinerary workflow', () => {
     expect(editor.isSearching).toBeFalse();
     expect(editor.searchMessage).toBe('');
     expect(editor.searchError).toContain('přetížené');
+  });
+
+  it('shows a Wikimedia photo beside the matching result and keeps a result with no photo', async () => {
+    const store = TestBed.inject(TripStore);
+    const trip = await store.addEmpty();
+    const harness = await RouterTestingHarness.create();
+    const editor = await harness.navigateByUrl(`/trip/${trip.id}`, TripEditorComponent);
+    const http = TestBed.inject(HttpTestingController);
+    editor.placeQuery = 'muzeum Praha';
+    const pending = editor.searchPlaces();
+    const place = { osm_type: 'node', category: 'tourism', type: 'museum', lat: '50.08', lon: '14.4' };
+    http.expectOne(request => request.url.includes('nominatim.openstreetmap.org/search')).flush([
+      { ...place, osm_id: 1, name: 'Národní muzeum', display_name: 'Národní muzeum, Praha',
+        extratags: { wikidata: 'Q123' } },
+      { ...place, osm_id: 2, name: 'Malé muzeum', display_name: 'Malé muzeum, Praha' },
+    ]);
+    await pending;
+    harness.fixture.detectChanges();
+    expect(harness.routeNativeElement!.querySelectorAll('.photo-placeholder').length).toBe(2);
+
+    http.expectOne(request => request.url.includes('www.wikidata.org/w/api.php') &&
+      request.params.get('ids') === 'Q123').flush({ entities: { Q123: { claims: {
+        P18: [{ rank: 'normal', mainsnak: { datavalue: { value: 'National Museum.jpg' } } }],
+      } } } });
+    const url = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a0/National_Museum.jpg/240px-National_Museum.jpg';
+    http.expectOne(request => request.url.includes('commons.wikimedia.org/w/api.php') &&
+      request.params.get('titles') === 'File:National Museum.jpg').flush({ query: { pages: [{
+        title: 'File:National Museum.jpg', imageinfo: [{ thumburl: url, extmetadata: {
+          Artist: { value: '<a href="https://commons.wikimedia.org/">Author A</a>' },
+          LicenseShortName: { value: 'CC BY-SA 4.0' },
+          LicenseUrl: { value: 'https://creativecommons.org/licenses/by-sa/4.0/' },
+        } }],
+      }] } });
+    harness.fixture.detectChanges();
+
+    const cards = harness.routeNativeElement!.querySelectorAll('.search-result-card');
+    expect(cards[0].querySelector('img')?.getAttribute('src')).toBe(url);
+    expect(cards[0].querySelector('figcaption')?.textContent).toContain('Author A');
+    expect(cards[0].querySelector('figcaption a')?.getAttribute('href'))
+      .toBe('https://creativecommons.org/licenses/by-sa/4.0/');
+    expect(cards[1].querySelector('.photo-placeholder')).not.toBeNull();
+    cards[0].querySelector('img')!.dispatchEvent(new Event('error'));
+    harness.fixture.detectChanges();
+    expect(cards[0].querySelector('.photo-placeholder')).not.toBeNull();
+
+    editor.addPlace(editor.searchResults[0]);
+    harness.fixture.detectChanges();
+    expect(harness.routeNativeElement!.querySelector('.plan-stop-card img')?.getAttribute('src')).toBe(url);
+    await editor.save();
+    await harness.navigateByUrl('/', TripListComponent);
+    const reopened = await harness.navigateByUrl(`/trip/${trip.id}`, TripEditorComponent);
+    expect(reopened.trip?.places?.[0].photo?.url).toBe(url);
+    expect(harness.routeNativeElement!.querySelector('.plan-stop-card figcaption')?.textContent)
+      .toContain('Author A');
+    http.verify();
   });
 
   it('creates, saves, reloads, and deletes an itinerary', async () => {
@@ -235,6 +266,8 @@ describe('Itinerary workflow', () => {
 
     expect(editor.trip?.id).toBe(tripId);
     expect(editorElement.textContent).not.toContain('Destinace (oddělené čárkou)');
+    editor.section = 'settings';
+    harness.fixture.detectChanges();
     expect(editorElement.querySelector('input[type="file"]')?.getAttribute('accept'))
       .toBe('image/jpeg,image/png,image/webp');
     const pagePath = document.location.pathname;
@@ -254,96 +287,42 @@ describe('Itinerary workflow', () => {
     const notesInput = Array.from(editorElement.querySelectorAll('label'))
       .find(label => label.textContent?.includes('Poznámky'))!
       .querySelector<HTMLTextAreaElement>('textarea')!;
-    const taskInput = editorElement.querySelector<HTMLInputElement>('input[placeholder="Nový úkol"]')!;
-    const plannedBudgetInput = editorElement.querySelector<HTMLInputElement>('input[type="number"]')!;
-    const citySearchInput =
-      editorElement.querySelector<HTMLInputElement>('input[placeholder="Např. Praha nebo Paříž"]')!;
-    const citySearchButton = Array.from(editorElement.querySelectorAll('button'))
-      .find(button => button.textContent?.includes('Hledat město'))!;
-
     setValue(titleInput, 'Víkend v Praze');
     setValue(descriptionInput, 'Historické památky a dobré jídlo.');
     editor.trip!.imageUrl = 'https://example.test/prague.jpg';
     setValue(notesInput, 'Navštívit historické centrum');
-    setValue(taskInput, 'Rezervovat vlak');
-    setValue(plannedBudgetInput, '250');
-    setValue(citySearchInput, 'Praha');
-    citySearchButton.click();
-    const http = TestBed.inject(HttpTestingController);
-    const cityRequest = http.expectOne(request =>
-      request.url === 'https://nominatim.openstreetmap.org/search' &&
-      request.params.get('q') === 'Praha' &&
-      request.params.get('featuretype') === 'city' &&
-      request.params.get('format') === 'jsonv2',
-    );
-    cityRequest.flush([{
-      osm_type: 'relation',
-      osm_id: 435514,
-      name: 'Praha',
-      category: 'boundary',
-      type: 'administrative',
-      display_name: 'Praha, Česko',
-      lat: '50.087',
-      lon: '14.421',
-      boundingbox: ['49.94', '50.18', '14.22', '14.71'],
-      extratags: { wikipedia: 'cs:Praha', wikidata: 'Q1085' },
-    }, {
-      osm_type: 'node',
-      osm_id: 999,
-      name: 'Muzeum',
-      category: 'tourism',
-      type: 'museum',
-      display_name: 'Muzeum, Praha, Česko',
-      lat: '50.08',
-      lon: '14.42',
-    }]);
-    await harness.fixture.whenStable();
-    harness.fixture.detectChanges();
-    expect(editor.citySearchResults.length).toBe(1);
 
+    editor.section = 'tasks';
+    harness.fixture.detectChanges();
+    setValue(editorElement.querySelector<HTMLInputElement>('input[placeholder="Nový úkol"]')!, 'Rezervovat vlak');
     Array.from(editorElement.querySelectorAll('button'))
-      .find(button => button.textContent?.includes('Vybrat toto město'))!
-      .click();
-    const cityWikipediaRequest = http.expectOne(request =>
-      request.url === 'https://cs.wikipedia.org/w/api.php' &&
-      request.params.get('titles') === 'Praha',
-    );
-    cityWikipediaRequest.flush({
-      query: {
-        pages: {
-          '123': {
-            title: 'Praha',
-            extract: 'Praha je hlavní město Česka.',
-            fullurl: 'https://cs.wikipedia.org/wiki/Praha',
-          },
-        },
-      },
-    });
-    await harness.fixture.whenStable();
-    harness.fixture.detectChanges();
-    expect(editor.trip?.city?.wikipedia?.title).toBe('Praha');
+      .find(button => button.textContent?.trim() === 'Přidat')!.click();
 
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    const placeSearchInput =
-      editorElement.querySelector<HTMLInputElement>('input[placeholder="Např. Louvre, Eiffelova věž nebo muzeum"]')!;
-    const searchButton = Array.from(editorElement.querySelectorAll('button'))
-      .find(button => button.textContent?.includes('Hledat místa ve městě'))!;
+    editor.section = 'budget';
+    harness.fixture.detectChanges();
+    setValue(editorElement.querySelector<HTMLInputElement>('input[type="number"]')!, '250');
+
+    editor.section = 'plan';
+    harness.fixture.detectChanges();
+    await harness.fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    const placeSearchInput = editorElement.querySelector<HTMLInputElement>('#place-search')!;
+    const searchButton = editorElement.querySelector<HTMLButtonElement>('.place-search button')!;
     searchButton.click();
     harness.fixture.detectChanges();
     expect(editorElement.querySelector('[role="alert"]')?.textContent)
-      .toContain('Zadejte název zajímavého místa');
-    setValue(placeSearchInput, 'muzeum');
+      .toContain('Zadejte název nebo adresu místa');
+    setValue(placeSearchInput, 'Pražský hrad');
     harness.fixture.detectChanges();
 
     searchButton.click();
     const searchRequest = http.expectOne(request =>
       request.url === 'https://nominatim.openstreetmap.org/search' &&
-      request.params.get('q') === 'muzeum' &&
+      request.params.get('q') === 'Pražský hrad' &&
       request.params.get('format') === 'jsonv2' &&
       request.params.get('extratags') === '1' &&
       request.params.get('namedetails') === '1' &&
-      request.params.get('viewbox') === '14.22,50.18,14.71,49.94' &&
-      request.params.get('bounded') === '1',
+      !request.params.has('viewbox') && !request.params.has('featuretype'),
     );
     searchRequest.flush([
       {
@@ -368,6 +347,9 @@ describe('Itinerary workflow', () => {
         extratags: { wikipedia: 'cs:Pražský_hrad' },
       },
     ]);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    http.expectOne(request => request.url === 'https://cs.wikipedia.org/w/api.php' &&
+      request.params.get('prop') === 'pageimages').flush({ query: { pages: [{ title: 'Pražský hrad' }] } });
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const addPlaceButtons = Array.from(editorElement.querySelectorAll('button'))
@@ -378,10 +360,10 @@ describe('Itinerary workflow', () => {
     addPlaceButtons[1].click();
     harness.fixture.detectChanges();
 
-    const moveCastleUpButton =
-      editorElement.querySelector<HTMLButtonElement>('[aria-label="Přesunout Pražský hrad nahoru"]')!;
-    expect(moveCastleUpButton.disabled).toBeFalse();
-    moveCastleUpButton.click();
+    const castlePosition =
+      editorElement.querySelector<HTMLSelectElement>('[aria-label="Pořadí: Pražský hrad"]')!;
+    castlePosition.selectedIndex = 0;
+    castlePosition.dispatchEvent(new Event('change'));
     harness.fixture.detectChanges();
     expect(editor.trip?.places?.map(place => place.name)).toEqual([
       'Pražský hrad',
@@ -424,15 +406,10 @@ describe('Itinerary workflow', () => {
     harness.fixture.detectChanges();
     expect(editorElement.textContent).toContain('Pražský hrad je významná památka');
 
-    spyOn(window, 'alert');
     Array.from(editorElement.querySelectorAll('button'))
-      .find(button => button.textContent?.trim() === 'Přidat')!
+      .find(button => button.textContent?.trim() === 'Uložit itinerář')!
       .click();
-    harness.fixture.detectChanges();
-    Array.from(editorElement.querySelectorAll('button'))
-      .find(button => button.textContent?.trim() === 'Uložit')!
-      .click();
-      await harness.fixture.whenStable();
+    await harness.fixture.whenStable();
 
       const savedTrip = TestBed.inject(TripStore).byId(tripId);
     expect(savedTrip).toEqual(jasmine.objectContaining({
@@ -471,19 +448,28 @@ describe('Itinerary workflow', () => {
       .toBe('https://example.test/prague.jpg');
 
     const reopenedEditor = await harness.navigateByUrl(`/trip/${tripId}`, TripEditorComponent);
+    const legacyPhotoUrl = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a0/Castle.jpg/240px-Castle.jpg';
+    http.expectOne(request => request.url === 'https://cs.wikipedia.org/w/api.php' &&
+      request.params.get('prop') === 'pageimages' && request.params.get('titles') === 'Pražský hrad')
+      .flush({ query: { pages: [{ title: 'Pražský hrad', pageimage: 'Castle.jpg' }] } });
+    http.expectOne(request => request.url.includes('commons.wikimedia.org/w/api.php') &&
+      request.params.get('titles') === 'File:Castle.jpg').flush({ query: { pages: [{
+        title: 'File:Castle.jpg', imageinfo: [{ thumburl: legacyPhotoUrl, extmetadata: {
+          LicenseShortName: { value: 'Public domain' },
+        } }],
+      }] } });
     await harness.fixture.whenStable();
     harness.fixture.detectChanges();
     const reopenedEditorElement = harness.routeNativeElement!;
+    expect(reopenedEditorElement.querySelector('.plan-stop-card img')?.getAttribute('src')).toBe(legacyPhotoUrl);
+    reopenedEditor.section = 'settings';
+    harness.fixture.detectChanges();
+    await harness.fixture.whenStable();
     const reopenedTitleInput =
       reopenedEditorElement.querySelector<HTMLInputElement>('label input')!;
     expect(reopenedEditor.trip?.title).toBe('Víkend v Praze');
     expect(reopenedEditor.trip?.description).toBe('Historické památky a dobré jídlo.');
     expect(reopenedEditor.trip?.imageUrl).toBe('https://example.test/prague.jpg');
-    expect(reopenedEditor.trip?.city).toEqual(jasmine.objectContaining({
-      name: 'Praha',
-      boundingBox: [49.94, 50.18, 14.22, 14.71],
-      wikipedia: jasmine.objectContaining({ title: 'Praha' }),
-    }));
     expect(reopenedEditor.trip?.destinations).toEqual([]);
     expect(reopenedEditor.trip?.tasks[0].text).toBe('Rezervovat vlak');
     expect(reopenedEditor.trip?.places?.map(place => place.name)).toEqual([
@@ -496,12 +482,14 @@ describe('Itinerary workflow', () => {
     expect(reopenedEditor.trip?.budget?.planned).toBe(250);
     expect(reopenedTitleInput.value).toBe('Víkend v Praze');
 
+    reopenedEditor.section = 'plan';
+    harness.fixture.detectChanges();
     const calculateRouteButton = Array.from(reopenedEditorElement.querySelectorAll('button'))
       .find(button => button.textContent?.includes('Vypočítat trasu'))!;
     calculateRouteButton.click();
     const routeRequest = http.expectOne(request =>
       request.urlWithParams.startsWith(
-        'https://router.project-osrm.org/route/v1/driving/14.401,50.091;14.421,50.087?',
+        'https://routing.openstreetmap.de/routed-car/route/v1/driving/14.401,50.091;14.421,50.087?',
       ),
     );
     routeRequest.flush({
@@ -530,6 +518,159 @@ describe('Itinerary workflow', () => {
     expect(TestBed.inject(TripStore).byId(tripId)).toBeUndefined();
     expect(harness.routeNativeElement?.textContent).not.toContain('Víkend v Praze');
 
+    http.verify();
+  });
+
+  it('adds a map point, edits it from its marker, and removes it from the map', async () => {
+    const store = TestBed.inject(TripStore);
+    const trip = await store.addEmpty();
+    const harness = await RouterTestingHarness.create();
+    const editor = await harness.navigateByUrl(`/trip/${trip.id}`, TripEditorComponent);
+    const page = harness.routeNativeElement!;
+
+    editor.addFromMap();
+    harness.fixture.detectChanges();
+    const map = page.querySelector<HTMLElement>('.itinerary-map')!;
+    editor.changeMapLayer('terrain');
+    expect(map.querySelector('img[src^="https://tile.opentopomap.org/"]')).not.toBeNull();
+    const bounds = map.getBoundingClientRect();
+    map.dispatchEvent(new MouseEvent('click', {
+      bubbles: true,
+      clientX: bounds.left + bounds.width / 2,
+      clientY: bounds.top + bounds.height / 2,
+    }));
+    expect(editor.pickingCoordinates).toBeFalse();
+    expect(editor.placeDraft?.latitude).toBeCloseTo(49.8, 1);
+    expect(editor.placeDraft?.longitude).toBeCloseTo(15.5, 1);
+    editor.placeDraft!.name = 'Místo na piknik';
+    editor.savePlace();
+    harness.fixture.detectChanges();
+    const place = editor.trip!.places![0];
+    expect(place.osmId).toBeUndefined();
+
+    editor.focusPlace(place);
+    page.querySelector<HTMLButtonElement>('.leaflet-popup button')!.click();
+    editor.placeDraft!.name = 'Piknik u lesa';
+    editor.savePlace();
+    await editor.save();
+    expect(store.byId(trip.id)?.places?.[0].name).toBe('Piknik u lesa');
+
+    editor.focusPlace(editor.trip!.places![0]);
+    page.querySelectorAll<HTMLButtonElement>('.leaflet-popup button')[1].click();
+    expect(editor.trip!.places).toEqual([]);
+    expect(page.querySelector('.itinerary-map-marker')).toBeNull();
+  });
+
+  it('drags the last place to the first position and saves that order', async () => {
+    const store = TestBed.inject(TripStore);
+    const trip = await store.addEmpty();
+    await store.upsert({ ...trip, places: Array.from({ length: 10 }, (_, index) => ({
+      id: `point-${index}`,
+      name: `Místo ${index + 1}`,
+      category: 'Vlastní místo',
+      address: '',
+      latitude: 50,
+      longitude: 14 + index / 10,
+    })) });
+    const harness = await RouterTestingHarness.create();
+    const editor = await harness.navigateByUrl(`/trip/${trip.id}`, TripEditorComponent);
+    const rows = harness.routeNativeElement!.querySelectorAll('.selected-places-list li');
+    const handle = rows[9].querySelector<HTMLButtonElement>('.drag-place')!;
+    spyOn(handle, 'setPointerCapture');
+    spyOn(document, 'elementFromPoint').and.returnValue(rows[0]);
+
+    handle.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, button: 0 }));
+    handle.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+    await editor.save();
+
+    expect(store.byId(trip.id)?.places?.map(place => place.id))
+      .toEqual(['point-9', ...Array.from({ length: 9 }, (_, index) => `point-${index}`)]);
+  });
+
+  it('assigns a saved place to a trip day and retains its local time after reopening', async () => {
+    const store = TestBed.inject(TripStore);
+    const trip = await store.addEmpty();
+    await store.upsert({ ...trip, startDate: '2026-12-19', endDate: '2026-12-20', places: [{
+      id: 'existing', name: 'Pražský hrad', category: '', address: '', latitude: 50.09, longitude: 14.4,
+    }] });
+    const harness = await RouterTestingHarness.create();
+    const editor = await harness.navigateByUrl(`/trip/${trip.id}`, TripEditorComponent);
+    expect(editor.visiblePlaces.map(place => place.id)).toEqual(['existing']);
+    editor.assignPlace(editor.visiblePlaces[0], '2026-12-20');
+    expect(editor.visiblePlaces).toEqual([]);
+    editor.selectDay('2026-12-20');
+    editor.setVisitTime(editor.visiblePlaces[0], '10:30');
+    await editor.save();
+
+    await harness.navigateByUrl('/', TripListComponent);
+    const reopened = await harness.navigateByUrl(`/trip/${trip.id}`, TripEditorComponent);
+    reopened.selectDay('2026-12-20');
+    expect(reopened.visiblePlaces[0]).toEqual(jasmine.objectContaining({ id: 'existing', visitTime: '10:30' }));
+    reopened.assignPlace(reopened.visiblePlaces[0], '');
+    reopened.selectDay('');
+    expect(reopened.visiblePlaces[0].visitTime).toBeNull();
+  });
+
+  it('compares day routes and applies the faster order only on confirmation', async () => {
+    const store = TestBed.inject(TripStore);
+    const trip = await store.addEmpty();
+    const day = '2026-12-19';
+    const tomorrow = '2026-12-20';
+    await store.upsert({ ...trip, startDate: day, endDate: tomorrow, places: [0, 1, 2, 3, 4].map(index => ({
+      id: String(index), name: `Místo ${index}`, category: '', address: '',
+      latitude: 50, longitude: 14 + index,
+      visitDate: index === 4 ? tomorrow : index === 3 ? null : day,
+      visitTime: index === 1 ? '12:00' : null,
+    })) });
+    const harness = await RouterTestingHarness.create();
+    const editor = await harness.navigateByUrl(`/trip/${trip.id}`, TripEditorComponent);
+    editor.selectDay(day);
+    harness.detectChanges();
+    const page = harness.routeNativeElement!;
+    page.querySelector<HTMLButtonElement>('.optimize-button')!.click();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(request => request.url.includes('/table/v1/driving/14,50;15,50;16,50?')).flush({ code: 'Ok', durations: [
+      [0, 130, 10], [39, 0, 170], [10, 21, 0],
+    ] });
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    const before = page.querySelector('.route-option')!;
+    const after = page.querySelector('.route-option-proposed')!;
+    expect(before.querySelector('strong')?.textContent?.trim()).toBe('5 min');
+    expect(after.querySelector('strong')?.textContent?.trim()).toBe('1 min');
+    expect(page.querySelector('.route-saving')?.textContent).toContain('4 min');
+    expect(Array.from(after.querySelectorAll('li'), item => item.textContent?.trim().replace(/\s+/g, ' ')))
+      .toEqual(['Místo 2', 'Místo 1 12:00', 'Místo 0']);
+    expect(editor.visiblePlaces.map(place => place.id)).toEqual(['0', '1', '2']);
+
+    page.querySelector<HTMLButtonElement>('.route-comparison-actions .primary-button')!.click();
+    expect(editor.visiblePlaces.map(place => place.id)).toEqual(['2', '1', '0']);
+    expect(editor.visiblePlaces[1].visitTime).toBe('12:00');
+    await editor.save();
+    expect(store.byId(trip.id)?.places?.map(place => place.id)).toEqual(['2', '1', '0', '3', '4']);
+    http.verify();
+  });
+
+  it('discards an optimization result after switching days', async () => {
+    const store = TestBed.inject(TripStore);
+    const trip = await store.addEmpty();
+    const day = '2026-12-19';
+    await store.upsert({ ...trip, startDate: day, endDate: '2026-12-20', places: [0, 1].map(index => ({
+      id: String(index), name: `Místo ${index}`, category: '', address: '',
+      latitude: 50, longitude: 14 + index, visitDate: day,
+    })) });
+    const harness = await RouterTestingHarness.create();
+    const editor = await harness.navigateByUrl(`/trip/${trip.id}`, TripEditorComponent);
+    const pending = editor.optimizeRoute();
+    const http = TestBed.inject(HttpTestingController);
+    const request = http.expectOne(candidate => candidate.url.includes('/table/v1/driving/'));
+    editor.selectDay('2026-12-20');
+    request.flush({ code: 'Ok', durations: [[0, 100], [20, 0]] });
+    await pending;
+    expect(editor.routeComparison).toBeUndefined();
+    expect(editor.isOptimizing).toBeFalse();
+    editor.selectDay(day);
+    expect(editor.visiblePlaces.map(place => place.id)).toEqual(['0', '1']);
     http.verify();
   });
 

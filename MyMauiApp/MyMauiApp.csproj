@@ -3,6 +3,7 @@
 	<PropertyGroup>
 		<TargetFrameworks>net10.0-android;net10.0-ios;net10.0-maccatalyst</TargetFrameworks>
 		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net10.0-windows10.0.19041.0</TargetFrameworks>
+		<TargetFrameworks Condition="'$(MauiTargetFrameworks)' != ''">$(MauiTargetFrameworks)</TargetFrameworks>
 		<!-- Uncomment to also build the tizen app. You will need to install tizen by following this: https://github.com/Samsung/Tizen.NET -->
 		<!-- <TargetFrameworks>$(TargetFrameworks);net8.0-tizen</TargetFrameworks> -->
 
@@ -72,21 +73,21 @@
 	<PropertyGroup>
 		<AngularAppDirectory>$(MSBuildProjectDirectory)\..\AngularApp</AngularAppDirectory>
 		<AngularOutputDirectory>$(MSBuildProjectDirectory)\..\AngularApp\dist\maui-wwwroot</AngularOutputDirectory>
-		<PrepareForBuildDependsOn>BuildAngularAppForSingleTarget;$(PrepareForBuildDependsOn)</PrepareForBuildDependsOn>
 	</PropertyGroup>
 
 	<ItemGroup>
-		<AngularBuildInputs Include="$(AngularAppDirectory)\angular.json;$(AngularAppDirectory)\package.json;$(AngularAppDirectory)\package-lock.json;$(AngularAppDirectory)\src\**\*;$(AngularAppDirectory)\public\**\*" />
+		<AngularBuildInputs Include="$(AngularAppDirectory)\angular.json;$(AngularAppDirectory)\package.json;$(AngularAppDirectory)\package-lock.json;$(AngularAppDirectory)\tsconfig*.json;$(AngularAppDirectory)\src\**\*;$(AngularAppDirectory)\public\**\*" />
 	</ItemGroup>
 
-	<Target Name="BuildAngularAppForCrossTargeting"
-			BeforeTargets="DispatchToInnerBuilds"
-			Condition="'$(IsCrossTargetingBuild)' == 'true'">
-		<Exec Command="npm run build" WorkingDirectory="$(AngularAppDirectory)" />
+	<Target Name="RestoreAngularPackages"
+			Inputs="$(AngularAppDirectory)\package.json;$(AngularAppDirectory)\package-lock.json"
+			Outputs="$(AngularAppDirectory)\node_modules\.package-lock.json">
+		<Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(AngularAppDirectory)" />
 	</Target>
 
-	<Target Name="BuildAngularAppForSingleTarget"
-			Condition="'$(IsCrossTargetingBuild)' != 'true'"
+	<Target Name="BuildAngularApp"
+			BeforeTargets="DispatchToInnerBuilds"
+			DependsOnTargets="RestoreAngularPackages"
 			Inputs="@(AngularBuildInputs)"
 			Outputs="$(AngularOutputDirectory)\index.html">
 		<Exec Command="npm run build" WorkingDirectory="$(AngularAppDirectory)" />
@@ -94,11 +95,12 @@
 
 	<Target Name="IncludeAngularAssets"
 			BeforeTargets="PrepareForBuild"
-			DependsOnTargets="BuildAngularAppForSingleTarget">
+			DependsOnTargets="BuildAngularApp"
+			Condition="'$(DesignTimeBuild)' != 'true'">
 		<ItemGroup>
 			<AngularWebAsset Include="$(AngularOutputDirectory)\**\*" />
 			<MauiAsset Include="@(AngularWebAsset)"
-					   LogicalName="wwwroot\%(AngularWebAsset.Filename)%(AngularWebAsset.Extension)" />
+					   LogicalName="wwwroot/%(AngularWebAsset.RecursiveDir)%(AngularWebAsset.Filename)%(AngularWebAsset.Extension)" />
 		</ItemGroup>
 	</Target>
 

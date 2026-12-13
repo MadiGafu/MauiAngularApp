@@ -1,3 +1,4 @@
+import { createId } from '../models/id';
 import { Injectable, computed, signal } from '@angular/core';
 import { Trip } from '../models/trip';
 import { MauiBridgeService } from '../services/maui-bridge.service';
@@ -20,13 +21,16 @@ export class TripStore {
 
   async addEmpty(): Promise<Trip> {
     await this.ready;
+    const now = new Date();
+    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+      .map(value => String(value).padStart(2, '0')).join('-');
     const trip: Trip = {
-      id: crypto.randomUUID(),
+      id: createId(),
       title: 'Nový itinerář',
-      startDate: new Date().toISOString().slice(0, 10),
-      endDate: new Date().toISOString().slice(0, 10),
+      startDate: today,
+      endDate: today,
       description: 'Nový výlet čeká na naplánování.',
-      imageUrl: '/trip-cover.svg',
+      imageUrl: 'trip-cover.svg',
       destinations: [],
       places: [],
       tasks: [],
@@ -74,10 +78,19 @@ export class TripStore {
   private async initialize(): Promise<void> {
     try {
       if (this.database.isMaui) {
-        const legacyTrips = this.readFromLocalStorage();
+        let legacyTrips: Trip[] = [];
+        try {
+          legacyTrips = this.readFromLocalStorage();
+        } catch (error) {
+          // Some WebViews do not allow localStorage for their internal URL.
+          if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+        }
         const trips = await this.database.initialize(legacyTrips);
-        localStorage.removeItem(KEY);
-        this._trips.set(trips);
+        if (legacyTrips.length) localStorage.removeItem(KEY);
+        this._trips.set(trips.map(trip => ({
+          ...trip,
+          imageUrl: trip.imageUrl === '/trip-cover.svg' ? 'trip-cover.svg' : trip.imageUrl,
+        })));
       } else if (typeof localStorage !== 'undefined') {
         this._trips.set(this.readFromLocalStorage());
       } else {
@@ -118,7 +131,7 @@ export class TripStore {
     return data.map(trip => ({
       ...trip,
       description: trip.description ?? trip.notes ?? '',
-      imageUrl: trip.imageUrl || '/trip-cover.svg',
+      imageUrl: trip.imageUrl === '/trip-cover.svg' ? 'trip-cover.svg' : trip.imageUrl || 'trip-cover.svg',
       destinations: trip.destinations ?? [],
       places: trip.places ?? [],
       tasks: trip.tasks ?? [],

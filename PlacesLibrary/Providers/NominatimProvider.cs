@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net;
 using System.Text.Json;
 using PlacesLibrary.Models;
 
@@ -11,60 +10,20 @@ public sealed class NominatimProvider(HttpClient httpClient)
     {
         PropertyNameCaseInsensitive = true,
     };
-    private static readonly HashSet<string> SupportedCityTypes =
-        ["city", "town", "village", "municipality"];
     private readonly SemaphoreSlim _requestGate = new(1, 1);
     private DateTimeOffset _lastRequestAt;
 
-    public async Task<IReadOnlyList<Place>> SearchCitiesAsync(
-        string query,
-        CancellationToken cancellationToken = default)
-    {
-        var uri = new UriBuilder("https://nominatim.openstreetmap.org/search")
-        {
-            Query = $"q={Uri.EscapeDataString(query)}&format=jsonv2&addressdetails=1&extratags=1&namedetails=1&limit=10&featuretype=city",
-        };
-        var results = await GetSearchResultsAsync(uri.Uri, cancellationToken);
-        return results
-            .Where(place =>
-                (place.Category == "place" && SupportedCityTypes.Contains(place.Type)) ||
-                (place.Category == "boundary" && place.Type == "administrative"))
-            .ToArray();
-    }
-
-    public Task<IReadOnlyList<Place>> SearchWithinCityAsync(
-        string query,
-        PlaceSearchCriteria criteria,
-        CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<Place>> SearchAsync(string query, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(query))
         {
-            throw new ArgumentException("Zadejte název hledaného místa.", nameof(query));
+            throw new ArgumentException("Zadejte název nebo adresu místa.", nameof(query));
         }
 
         var uri = new UriBuilder("https://nominatim.openstreetmap.org/search")
         {
-            Query = string.Join("&", new Dictionary<string, string>
-            {
-                ["q"] = query.Trim(),
-                ["format"] = "jsonv2",
-                ["addressdetails"] = "1",
-                ["extratags"] = "1",
-                ["namedetails"] = "1",
-                ["limit"] = "10",
-                ["viewbox"] = string.Join(",", new[]
-                {
-                    Format(criteria.West),
-                    Format(criteria.North),
-                    Format(criteria.East),
-                    Format(criteria.South),
-                }),
-                ["bounded"] = "1",
-            }.Select(parameter =>
-                $"{WebUtility.UrlEncode(parameter.Key)}={WebUtility.UrlEncode(parameter.Value)}")),
+            Query = $"q={Uri.EscapeDataString(query.Trim())}&format=jsonv2&extratags=1&namedetails=1&limit=10",
         };
-
-        ValidateBounds(criteria);
         return GetSearchResultsAsync(uri.Uri, cancellationToken);
     }
 
@@ -123,17 +82,4 @@ public sealed class NominatimProvider(HttpClient httpClient)
         }
     }
 
-    private static string Format(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);
-
-    private static void ValidateBounds(PlaceSearchCriteria criteria)
-    {
-        if (!double.IsFinite(criteria.South) || !double.IsFinite(criteria.North) ||
-            !double.IsFinite(criteria.West) || !double.IsFinite(criteria.East) ||
-            criteria.South >= criteria.North || criteria.West >= criteria.East ||
-            criteria.South < -90 || criteria.North > 90 ||
-            criteria.West < -180 || criteria.East > 180)
-        {
-            throw new ArgumentException("Hranice vybraného města nejsou platné.", nameof(criteria));
-        }
-    }
 }
