@@ -5,7 +5,7 @@ import { FormsModule } from '@angular/forms';
 import * as L from 'leaflet';
 import { Subscription } from 'rxjs';
 import { TripStore } from '../store/trip.store';
-import { Trip } from '../models/trip';
+import { DEFAULT_TRIP_TITLE, firstTripPlace, Trip, tripDisplayTitle } from '../models/trip';
 import { ItineraryPlace, OsmSearchResult, PlacePhoto } from '../models/osm-place';
 import { MauiBridgeService } from '../services/maui-bridge.service';
 import { OpenStreetMapService } from '../services/openstreetmap.service';
@@ -22,6 +22,8 @@ interface PlaceDraft {
   latitude: number | null;
   longitude: number | null;
 }
+
+type RouteVariant = 'before' | 'after';
 
 @Component({
   selector: 'trip-editor',
@@ -51,7 +53,8 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     element?.nativeElement.scrollIntoView({ block: 'nearest' });
   }
 
-  readonly defaultCover = 'trip-cover.svg';
+  readonly defaultTitle = DEFAULT_TRIP_TITLE;
+  readonly titleOf = tripDisplayTitle;
   trip?: Trip;
   readonly tabs = [
     { id: 'plan', label: 'Plán cesty' },
@@ -67,7 +70,12 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'UTC',
   });
   private routeRevision = 0;
+  private readonly comparisonRoutes = new Map<RouteVariant, Promise<PlannedRoute>>();
+  private previewRouteLine?: PlannedRoute;
   routeComparison?: RouteComparison;
+  previewVariant?: RouteVariant;
+  previewLoading = false;
+  previewError = '';
   routeMessage = '';
   isOptimizing = false;
   saveMessage = '';
@@ -104,8 +112,6 @@ export class TripEditorComponent implements OnInit, OnDestroy {
   isSaving = false;
   storageError = '';
   formError = '';
-  imageError = '';
-  isChoosingImage = false;
 
   private map?: L.Map;
   private placeMarkers?: L.LayerGroup;
@@ -144,7 +150,6 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     if (trip) {
       this.trip = JSON.parse(JSON.stringify(trip)) as Trip;
       this.trip.description ??= this.trip.notes ?? '';
-      this.trip.imageUrl ||= this.defaultCover;
       this.trip.destinations ||= [];
       this.trip.places ||= [];
       this.trip.tasks ||= [];
@@ -181,6 +186,7 @@ export class TripEditorComponent implements OnInit, OnDestroy {
 
   refreshTripDays() {
     if (!this.trip) return;
+    const previousDay = this.selectedDay;
     const start = Date.parse(this.trip.startDate + 'T00:00:00Z');
     const end = Date.parse(this.trip.endDate + 'T00:00:00Z');
     const days: string[] = [];
@@ -191,6 +197,7 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     if (!days.includes(this.selectedDay)) this.selectedDay = '';
     this.invalidateRoute();
     this.updateMapMarkers();
+    if (this.map && previousDay !== this.selectedDay) this.loadSavedPhotos();
   }
 
   selectDay(date: string) {
@@ -199,12 +206,16 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     this.closePlaceForm();
     this.invalidateRoute();
     this.updateMapMarkers();
-    this.loadSavedPhotos();
+    if (this.map) this.loadSavedPhotos();
   }
 
   private loadSavedPhotos() {
     this.savedPhotoRequest?.unsubscribe();
-    const places = this.visiblePlaces.filter(place => !place.photo && !this.checkedPhotoIds.has(place.id));
+    if (!this.trip) return;
+    const placesOnDay = this.visiblePlaces;
+    const first = firstTripPlace(this.trip);
+    if (first && !placesOnDay.includes(first)) placesOnDay.push(first);
+    const places = placesOnDay.filter(place => !place.photo && !this.checkedPhotoIds.has(place.id));
     this.savedPhotoRequest = this.placePhotos.loadSaved(places).subscribe({
       next: photos => {
         for (const [place, photo] of photos) {
@@ -231,6 +242,7 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     if (!this.trip || !this.dayForPlace(place) || (time && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time))) return;
     place.visitTime = time || null;
     this.invalidateRoute();
+    this.updateMapMarkers(false);
   }
 
   private initializeMap() {
@@ -246,87 +258,8 @@ export class TripEditorComponent implements OnInit, OnDestroy {
       this.pickingCoordinates = false;
     });
     this.placeMarkers = L.layerGroup().addTo(this.map);
-    this.updateMapMarkers();
     this.loadSavedPhotos();
-    if (this.routeSummary) this.drawRoute(this.routeSummary);
-  }
-
-  useFallbackImage(event: Event) {
-    const image = event.currentTarget;
-    if (image instanceof HTMLImageElement && !image.src.endsWith(this.defaultCover)) {
-      image.src = this.defaultCover;
-    }
-  }
-
-  async chooseImage(fileInput: HTMLInputElement) {
-    this.imageError = '';
-    if (!this.trip || this.isChoosingImage) return;
-
-    if (!this.database.isMaui) {
-      fileInput.click();
-      return;
-    }
-
-    this.isChoosingImage = true;
-    try {
-      const imageUrl = await this.database.pickTripImage();
-      if (imageUrl) this.trip.imageUrl = imageUrl;
-    } catch (error) {
-      this.imageError = error instanceof Error ? error.message : 'Obrázek se nepodařilo načíst.';
-    } finally {
-      this.isChoosingImage = false;
-    }
-  }
-
-  async onImageSelected(event: Event) {
-    const input = event.currentTarget;
-    if (!(input instanceof HTMLInputElement)) return;
-    const file = input.files?.[0];
-    input.value = '';
-    this.imageError = '';
-    if (!file || !this.trip) return;
-
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      this.imageError = 'Vyberte obrázek ve formátu JPG, PNG nebo WebP.';
-      return;
-    }
-    if (file.size > 20 * 1024 * 1024) {
-      this.imageError = 'Soubor je příliš velký. Maximální velikost je 20 MB.';
-      return;
-    }
-
-    this.isChoosingImage = true;
-    try {
-      const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 1200 / bitmap.width, 800 / bitmap.height);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Obrázek se nepodařilo zpracovat.');
-      context.fillStyle = '#ffffff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close();
-
-      let blob = await canvasToJpeg(canvas, 0.82);
-      if (blob.size > 750 * 1024) blob = await canvasToJpeg(canvas, 0.65);
-      if (blob.size > 750 * 1024) {
-        throw new Error('Obrázek je příliš velký i po zmenšení. Vyberte menší obrázek.');
-      }
-
-      this.trip.imageUrl = await readAsDataUrl(blob);
-    } catch (error) {
-      console.error('Zpracování obrázku projektu selhalo.', error);
-      this.imageError = error instanceof Error ? error.message : 'Obrázek se nepodařilo načíst.';
-    } finally {
-      this.isChoosingImage = false;
-    }
-  }
-
-  removeImage() {
-    if (this.trip) this.trip.imageUrl = this.defaultCover;
-    this.imageError = '';
+    this.showRouteOnMap();
   }
 
   ngOnDestroy() {
@@ -630,13 +563,18 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     if (places.length < 2 || this.isCalculatingRoute || this.isOptimizing) return;
 
     this.invalidateRoute();
+    this.showRouteOnMap(false);
+    await this.loadRoute(places);
+  }
+
+  private async loadRoute(places: ItineraryPlace[], cached?: Promise<PlannedRoute>) {
     const revision = this.routeRevision;
     this.isCalculatingRoute = true;
     try {
-      const route = await this.openRoute.calculate(places);
+      const route = await (cached ?? this.openRoute.calculate(places));
       if (this.routeRevision !== revision) return;
       this.routeSummary = route;
-      this.drawRoute(route);
+      this.showRouteOnMap(false);
     } catch (error) {
       if (this.routeRevision !== revision) return;
       console.error('Výpočet trasy pomocí OSRM selhal.', error);
@@ -655,7 +593,7 @@ export class TripEditorComponent implements OnInit, OnDestroy {
   async optimizeRoute() {
     if (!this.canOptimize) return;
     const revision = ++this.routeRevision;
-    this.routeComparison = undefined;
+    this.closeRouteComparison();
     this.routeError = '';
     this.routeMessage = '';
     this.isOptimizing = true;
@@ -673,13 +611,52 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     }
   }
 
-  applyRouteOrder() {
+  async previewRoute(variant: RouteVariant) {
     const comparison = this.routeComparison;
-    if (!comparison?.canApply) return;
+    if (!comparison || comparison[variant].durationSeconds === null) return;
+    if (this.previewVariant === variant && !this.previewError) return;
+
+    this.previewVariant = variant;
+    this.previewRouteLine = undefined;
+    this.previewError = '';
+    this.previewLoading = true;
+    this.showRouteOnMap(false);
+
+    let request = this.comparisonRoutes.get(variant);
+    if (!request) {
+      request = this.openRoute.calculate(comparison[variant].places);
+      this.comparisonRoutes.set(variant, request);
+    }
+    try {
+      const route = await request;
+      if (this.destroyed || this.routeComparison !== comparison || this.previewVariant !== variant) return;
+      this.previewRouteLine = route;
+      this.previewLoading = false;
+      this.showRouteOnMap(false);
+    } catch (error) {
+      if (this.comparisonRoutes.get(variant) === request) this.comparisonRoutes.delete(variant);
+      if (this.destroyed || this.routeComparison !== comparison || this.previewVariant !== variant) return;
+      console.error('Náhled trasy se nepodařilo načíst.', error);
+      this.previewLoading = false;
+      this.previewError = 'Trasu se nepodařilo zobrazit na mapě. Zkuste to znovu.';
+    }
+  }
+
+  closeRouteComparison() {
+    const hadPreview = this.previewVariant !== undefined;
+    this.resetRouteComparison();
+    if (hadPreview) this.showRouteOnMap(false);
+  }
+
+  async applyRouteOrder() {
+    const comparison = this.routeComparison;
+    if (!comparison?.canApply || this.isSaving) return;
+    const route = this.comparisonRoutes.get('after');
     this.replaceVisibleOrder(comparison.after.places);
     this.saveMessage = '';
     const duration = this.formatComparisonDuration(comparison.after.durationSeconds);
     this.routeMessage = `Pořadí bylo změněno. Nová doba jízdy: ${duration}. Změnu uložíte tlačítkem Uložit itinerář.`;
+    await this.loadRoute(comparison.after.places, route);
   }
 
   openStreetMapUrl(place: ItineraryPlace): string | null {
@@ -716,11 +693,10 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     return parts.join(' ');
   }
 
-  private updateMapMarkers(fitMap = true) {
+  private updateMapMarkers(fitMap = true, places = this.visiblePlaces) {
     if (!this.map || !this.placeMarkers || !this.trip) return;
 
     this.placeMarkers.clearLayers();
-    const places = this.visiblePlaces;
     places.forEach((place, index) => {
       L.marker([place.latitude, place.longitude], {
         title: place.id,
@@ -749,28 +725,44 @@ export class TripEditorComponent implements OnInit, OnDestroy {
     }
   }
 
+  private showRouteOnMap(fitMarkers = true) {
+    this.clearRouteLine();
+    const preview = this.previewVariant && this.routeComparison?.[this.previewVariant];
+    const route = preview ? this.previewRouteLine : this.routeSummary;
+    this.updateMapMarkers(fitMarkers && !route, preview ? preview.places : this.visiblePlaces);
+    if (route) this.drawRoute(route);
+  }
+
   private drawRoute(route: PlannedRoute) {
     if (!this.map) return;
-    this.clearRouteLine();
     const geometry: GeoJSON.LineString = {
       type: 'LineString',
       coordinates: route.coordinates,
     };
     this.routeLine = L.geoJSON(geometry, {
-      style: { color: '#1769aa', weight: 5, opacity: 0.8 },
+      style: { color: this.previewVariant === 'after' ? '#15735b' : '#1769aa', weight: 5, opacity: 0.85 },
     }).addTo(this.map);
-    this.map.fitBounds(this.routeLine.getBounds(), { padding: [24, 24] });
+    this.map.fitBounds(this.routeLine.getBounds(), { padding: [24, 24], maxZoom: 16 });
   }
 
   private invalidateRoute() {
     this.routeRevision++;
     this.isCalculatingRoute = false;
     this.isOptimizing = false;
-    this.routeComparison = undefined;
+    this.resetRouteComparison();
     this.routeSummary = undefined;
     this.routeError = '';
     this.routeMessage = '';
     this.clearRouteLine();
+  }
+
+  private resetRouteComparison() {
+    this.routeComparison = undefined;
+    this.previewVariant = undefined;
+    this.previewRouteLine = undefined;
+    this.previewLoading = false;
+    this.previewError = '';
+    this.comparisonRoutes.clear();
   }
 
   private clearRouteLine() {
@@ -800,12 +792,8 @@ export class TripEditorComponent implements OnInit, OnDestroy {
   async save() {
     if (!this.trip || this.isSaving) return;
     this.saveMessage = '';
-    const title = this.trip.title.trim();
+    const title = this.trip.title.trim() || DEFAULT_TRIP_TITLE;
     const description = this.trip.description?.trim() ?? '';
-    if (!title) {
-      this.formError = 'Zadejte název projektu.';
-      return;
-    }
     if (!description) {
       this.formError = 'Doplňte krátký popis projektu.';
       return;
@@ -814,21 +802,12 @@ export class TripEditorComponent implements OnInit, OnDestroy {
       this.formError = 'Zkontrolujte datum od a datum do.';
       return;
     }
-    const imageUrl = this.trip.imageUrl?.trim();
-    const validImageUrl = /^https?:\/\/\S+$/i.test(imageUrl ?? '');
-    const validLocalImage = /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(imageUrl ?? '');
-    if (imageUrl && imageUrl !== this.defaultCover && !validImageUrl && !validLocalImage) {
-      this.formError = 'Vyberte platný obrázek nebo zadejte adresu začínající na http:// či https://.';
-      return;
-    }
-
     this.isSaving = true;
     this.storageError = '';
     this.formError = '';
     try {
       this.trip.title = title;
       this.trip.description = description;
-      this.trip.imageUrl = imageUrl || this.defaultCover;
       const savedTrip = JSON.parse(JSON.stringify(this.trip)) as Trip;
       const currentPlaces = this.trip.places;
       const revision = this.routeRevision;
@@ -855,26 +834,4 @@ export class TripEditorComponent implements OnInit, OnDestroy {
 
 function validCoordinates(latitude: number, longitude: number): boolean {
   return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
-}
-
-function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      blob => blob ? resolve(blob) : reject(new Error('Obrázek se nepodařilo zpracovat.')),
-      'image/jpeg',
-      quality,
-    );
-  });
-}
-
-function readAsDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') resolve(reader.result);
-      else reject(new Error('Obrázek se nepodařilo načíst.'));
-    };
-    reader.onerror = () => reject(new Error('Obrázek se nepodařilo načíst.'));
-    reader.readAsDataURL(blob);
-  });
 }

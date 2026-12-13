@@ -72,10 +72,6 @@ export class MauiBridgeService {
     return this.request<boolean>('deleteTrip', { tripId });
   }
 
-  pickTripImage(): Promise<string | null> {
-    return this.request<string | null>('pickTripImage', {}, 120000);
-  }
-
   searchPlaces(query: string): Promise<OsmSearchResult[]> {
     return this.request('searchPlaces', { query }, 15000);
   }

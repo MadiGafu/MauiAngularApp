@@ -8,7 +8,7 @@
   <header class="trip-header">
     <div>
       <a class="with-icon" routerLink="/"><app-icon name="back" /> Itineráře</a>
-      <h1>{{ trip.title || 'Nový itinerář' }}</h1>
+      <h1>{{ titleOf(trip) }}</h1>
       @if (trip.startDate && trip.endDate) {
         <p class="trip-date-range">
           <time [attr.datetime]="trip.startDate">{{ formatDay(trip.startDate) }}</time>
@@ -20,7 +20,7 @@
         </p>
       }
     </div>
-    <button class="primary-button with-icon" (click)="save()" [disabled]="isSaving || isChoosingImage">
+    <button class="primary-button with-icon" (click)="save()" [disabled]="isSaving">
       <app-icon name="save" /> {{ isSaving ? 'Ukládám…' : 'Uložit itinerář' }}
     </button>
   </header>
@@ -35,36 +35,13 @@
   @switch (section) {
     @case ('settings') {
       <section class="trip-detail" aria-label="Nastavení">
-        <label>Název projektu<input [(ngModel)]="trip.title" /></label>
-        <label>Datum od<input type="date" [(ngModel)]="trip.startDate" (ngModelChange)="refreshTripDays()" /></label>
-        <label>Datum do<input type="date" [(ngModel)]="trip.endDate" (ngModelChange)="refreshTripDays()" /></label>
+        <label>Název projektu
+          <input [ngModel]="trip.title === defaultTitle ? '' : trip.title" (ngModelChange)="trip.title = $event"
+                 [placeholder]="titleOf(trip)" />
+        </label>
         <label>Krátký popis
           <textarea rows="3" maxlength="240" [(ngModel)]="trip.description"></textarea>
         </label>
-        <input
-          #imageFileInput
-          class="visually-hidden"
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          (change)="onImageSelected($event)"
-          aria-label="Vybrat obrázek projektu"
-        />
-        <div class="image-picker-actions">
-          <button type="button" class="with-icon" (click)="chooseImage(imageFileInput)" [disabled]="isChoosingImage">
-            <app-icon name="photo" /> {{ isChoosingImage ? 'Načítám obrázek…' : 'Vybrat obrázek z počítače' }}
-          </button>
-          <button type="button" class="with-icon quiet-danger" (click)="removeImage()"><app-icon name="remove" /> Odebrat obrázek</button>
-        </div>
-        <p class="field-hint">Podporované formáty: JPG, PNG a WebP. Obrázek se uloží s projektem.</p>
-        @if (imageError) {
-          <p class="project-error" role="alert">{{ imageError }}</p>
-        }
-        <img
-          class="editor-project-cover"
-          [src]="trip.imageUrl || defaultCover"
-          [alt]="'Náhled projektu ' + trip.title"
-          (error)="useFallbackImage($event)"
-        />
         <label>Poznámky<textarea rows="4" [(ngModel)]="trip.notes"></textarea></label>
 
       </section>
@@ -99,6 +76,13 @@
     }
     @case ('plan') {
       @let places = visiblePlaces;
+      <section class="trip-dates" aria-labelledby="trip-dates-heading">
+        <h2 class="with-icon" id="trip-dates-heading"><app-icon name="calendar" /> Termín cesty</h2>
+        <div class="trip-date-fields">
+          <label>Od <input type="date" [(ngModel)]="trip.startDate" (ngModelChange)="refreshTripDays()" /></label>
+          <label>Do <input type="date" [min]="trip.startDate" [(ngModel)]="trip.endDate" (ngModelChange)="refreshTripDays()" /></label>
+        </div>
+      </section>
       <div class="places-map-layout">
         <aside class="trip-sidebar" aria-label="Plán po dnech">
           <nav class="trip-days" aria-label="Dny cesty">
@@ -117,267 +101,293 @@
               }
             </div>
           </nav>
-          <section class="selected-places-panel" aria-labelledby="places-heading">
-          <h2 class="with-icon" id="places-heading"><app-icon name="pin" /> {{ selectedDay ? 'Místa na ' + selectedDayLabel : 'Místa bez termínu' }}</h2>
-          <form class="place-search" (ngSubmit)="searchPlaces()">
-            <label for="place-search">Název nebo adresa</label>
-            <div class="place-actions">
-              <input id="place-search" name="query" type="search" [(ngModel)]="placeQuery"
-                     placeholder="Např. ZOO Praha nebo Sněžka" />
-              <button class="primary-button with-icon" [disabled]="isSearching">
-                <app-icon name="search" /> {{ isSearching ? 'Hledám…' : 'Hledat' }}
-              </button>
-            </div>
-          </form>
-          @if (searchMessage) {
-            <p class="field-hint" role="status">{{ searchMessage }}</p>
-          }
-          @if (searchError) {
-            <p class="project-error" role="alert">{{ searchError }}</p>
-          }
-          @if (searchResults.length) {
-            <ul class="search-results" aria-label="Výsledky hledání">
-              @for (result of searchResults; track result.osm_type + '/' + result.osm_id) {
-                <li class="search-result-card">
-                  <div class="search-result-content">
-                    @if (resultType(result); as type) {
-                      <span class="result-type">{{ type }}</span>
-                    }
-                    <strong>{{ resultName(result) }}</strong>
-                    <small class="result-address">{{ result.display_name }}</small>
-                    @if (result.wikipedia; as article) {
-                      <p class="search-extract">{{ article.extract }}</p>
-                    }
-                    <div class="place-actions result-actions">
-                      <button class="with-icon result-add" (click)="addPlace(result)">
-                        <app-icon name="plus" /> Přidat do itineráře
-                      </button>
-                      @if (result.osmUrl; as url) {
-                        <a [href]="url" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
+          <section class="place-search-panel" aria-labelledby="search-heading">
+            <h2 class="with-icon" id="search-heading"><app-icon name="search" /> Vyhledat místo</h2>
+            <form class="place-search" (ngSubmit)="searchPlaces()">
+              <label for="place-search">Název nebo adresa</label>
+              <div class="place-actions">
+                <input id="place-search" name="query" type="search" [(ngModel)]="placeQuery"
+                       placeholder="Např. ZOO Praha nebo Sněžka" />
+                <button class="primary-button with-icon" [disabled]="isSearching">
+                  <app-icon name="search" /> {{ isSearching ? 'Hledám…' : 'Hledat' }}
+                </button>
+              </div>
+            </form>
+            @if (searchMessage) {
+              <p class="field-hint" role="status">{{ searchMessage }}</p>
+            }
+            @if (searchError) {
+              <p class="project-error" role="alert">{{ searchError }}</p>
+            }
+            @if (searchResults.length) {
+              <ul class="search-results" aria-label="Výsledky hledání"
+                  [attr.tabindex]="searchResults.length > 3 ? 0 : null">
+                @for (result of searchResults; track result.osm_type + '/' + result.osm_id) {
+                  <li class="search-result-card">
+                    <div class="search-result-content">
+                      @if (resultType(result); as type) {
+                        <span class="result-type">{{ type }}</span>
                       }
+                      <strong [title]="resultName(result)">{{ resultName(result) }}</strong>
+                      <small class="result-address" [title]="result.display_name">{{ result.display_name }}</small>
                       @if (result.wikipedia; as article) {
-                        <a [href]="article.url" target="_blank" rel="noopener noreferrer">Wikipedie</a>
+                        <p class="search-extract">{{ article.extract }}</p>
                       }
+                      <div class="place-actions result-actions">
+                        <button class="with-icon result-add" (click)="addPlace(result)">
+                          <app-icon name="plus" /> Přidat do itineráře
+                        </button>
+                        @if (result.osmUrl; as url) {
+                          <a [href]="url" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
+                        }
+                        @if (result.wikipedia; as article) {
+                          <a [href]="article.url" target="_blank" rel="noopener noreferrer">Wikipedie</a>
+                        }
+                      </div>
                     </div>
-                  </div>
-                  <app-place-photo [photo]="searchPhotos.get(result)" [placeName]="resultName(result)" />
-                </li>
-              }
-            </ul>
-          }
+                    <app-place-photo [photo]="searchPhotos.get(result)" [placeName]="resultName(result)" />
+                  </li>
+                }
+              </ul>
+            }
 
-          @if (places.length) {
-            <ol class="selected-places-list">
-              @for (place of places; track place.id; let index = $index) {
-                <li class="selected-place plan-stop-card" [attr.data-place-id]="place.id"
-                    [class.drop-target]="dropTarget === place.id">
-                  <div class="place-card-body">
-                    <div class="selected-place-heading">
-                      <button type="button" class="drag-place"
-                              [disabled]="places.length < 2"
-                              title="Přetáhnout místo"
-                              [attr.aria-label]="'Přetáhnout ' + place.name"
-                              (pointerdown)="startDrag($event, place.id)"
-                              (pointermove)="dragOver($event)"
-                              (pointerup)="endDrag($event)"
-                              (lostpointercapture)="cancelDrag()">⠿</button>
-                      <span class="place-number">{{ index + 1 }}</span>
-                      <button type="button" class="place-name" (click)="focusPlace(place)">{{ place.name }}</button>
-                    </div>
-                    @if (place.address) {
-                      <small>{{ place.address }}</small>
-                    }
-                    <div class="place-actions">
-                      <button class="with-icon" (click)="editPlace(place)"><app-icon name="edit" /> Upravit</button>
-                      <button class="with-icon quiet-danger" (click)="removePlace(place.id)"><app-icon name="remove" /> Odebrat</button>
-                      @if (places.length > 1) {
-                        <label>Pořadí
-                          <select [ngModel]="index" (ngModelChange)="movePlace(place.id, $event)"
-                                  [attr.aria-label]="'Pořadí: ' + place.name">
-                            @for (item of places; track item.id; let position = $index) {
-                              <option [ngValue]="position">{{ position + 1 }}</option>
-                            }
-                          </select>
-                        </label>
-                      }
-                    </div>
-                    <div class="place-schedule">
-                      <label>Den
-                        <select [ngModel]="selectedDay" (ngModelChange)="assignPlace(place, $event)"
-                                [attr.aria-label]="'Den: ' + place.name">
-                          <option value="">Bez termínu</option>
-                          @for (day of tripDays; track day) {
-                            <option [value]="day">{{ formatDay(day) }}</option>
-                          }
-                        </select>
-                      </label>
-                      @if (selectedDay) {
-                        <label>Čas návštěvy
-                          <input type="time" [ngModel]="place.visitTime ?? ''"
-                                 (ngModelChange)="setVisitTime(place, $event)"
-                                 [attr.aria-label]="'Čas návštěvy: ' + place.name" />
-                        </label>
-                      }
-                    </div>
-                    @if (openStreetMapUrl(place); as url) {
-                      <a class="source-link" [href]="url" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
-                    }
-                    @if (place.wikipedia) {
-                      <button
-                        (click)="toggleWikipediaSummary(place.id)"
-                        [attr.aria-expanded]="!collapsedWikipediaPlaceIds.has(place.id)"
-                      >
-                        {{ collapsedWikipediaPlaceIds.has(place.id) ? 'Zobrazit informace' : 'Skrýt informace' }}
-                      </button>
-                      @if (!collapsedWikipediaPlaceIds.has(place.id)) {
-                        <p>{{ place.wikipedia.extract }}</p>
-                        <a [href]="place.wikipedia.url" target="_blank" rel="noopener noreferrer">
-                          {{ place.wikipedia.title }} – Wikipedia
-                        </a>.
-                        <small>
-                          Text Wikipedie je dostupný pod licencí
-                          <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">
-                            CC BY-SA 4.0
-                          </a>.
-                        </small>
-                      }
-                    } @else {
-                      <button
-                        (click)="loadWikipediaSummary(place)"
-                        [disabled]="wikiLoadingPlaceId === place.id"
-                      >
-                        {{ wikiLoadingPlaceId === place.id ? 'Načítám Wikipedii…' : 'Informace z Wikipedie' }}
-                      </button>
-                    }
-                    @if (wikiMessages[place.id]) {
-                      <p role="status">{{ wikiMessages[place.id] }}</p>
-                    }
-
-                  </div>
-                  <app-place-photo [photo]="place.photo" [placeName]="place.name" />
-                </li>
-              }
-            </ol>
-          } @else {
-            <div class="places-empty">
-              <strong>{{ selectedDay ? 'Tento den zatím nemá žádná místa.' : 'Zatím žádná místa bez termínu.' }}</strong>
-              <p>Přidejte místo z výsledků nebo přímo z mapy.</p>
-            </div>
-          }
           </section>
         </aside>
 
-        <section class="trip-map-panel" aria-labelledby="map-heading">
-          <div class="map-toolbar">
-            <div class="map-heading">
-              <h2 class="with-icon" id="map-heading"><app-icon name="plan" /> Mapa cesty</h2>
-              <span>{{ selectedDayLabel }}</span>
+        <div class="trip-workspace">
+          <section class="trip-map-panel" aria-labelledby="map-heading">
+            <div class="map-toolbar">
+              <div class="map-heading">
+                <h2 class="with-icon" id="map-heading"><app-icon name="plan" /> Mapa cesty</h2>
+                <span>{{ selectedDayLabel }}</span>
+              </div>
+              <button type="button" class="with-icon map-action" (click)="addFromMap()" [disabled]="pickingCoordinates"><app-icon name="plus" /> Přidat vlastní místo</button>
+              <label class="map-layer with-icon"><app-icon name="layers" /> Podklad
+                <select [ngModel]="mapLayer" (ngModelChange)="changeMapLayer($event)">
+                  <option value="street">Ulice</option>
+                  <option value="terrain">Terén</option>
+                </select>
+              </label>
             </div>
-            <button type="button" class="with-icon map-action" (click)="addFromMap()" [disabled]="pickingCoordinates"><app-icon name="plus" /> Přidat vlastní místo</button>
-            <label class="map-layer with-icon"><app-icon name="layers" /> Podklad
-              <select [ngModel]="mapLayer" (ngModelChange)="changeMapLayer($event)">
-                <option value="street">Ulice</option>
-                <option value="terrain">Terén</option>
-              </select>
-            </label>
-          </div>
-          @if (pickingCoordinates) {
-            <p role="status">Klikněte na místo v mapě nebo zadejte souřadnice ručně.</p>
-          }
-          @if (placeDraft; as draft) {
-            <form #placeForm class="map-place-form" (ngSubmit)="savePlace()">
-              <h3>{{ draft.id ? 'Upravit místo' : 'Vlastní místo' }}</h3>
-              <label>Název <input name="name" [(ngModel)]="draft.name" required /></label>
-              <label>Adresa <input name="address" [(ngModel)]="draft.address" /></label>
-              <div class="place-actions">
-                <label>Zeměpisná šířka
-                  <input type="number" name="latitude" step="any" min="-90" max="90"
-                         [(ngModel)]="draft.latitude" required />
-                </label>
-                <label>Zeměpisná délka
-                  <input type="number" name="longitude" step="any" min="-180" max="180"
-                         [(ngModel)]="draft.longitude" required />
-                </label>
-              </div>
-              @if (placeError) {
-                <p class="project-error" role="alert">{{ placeError }}</p>
-              }
-              <div class="place-actions">
-                <button class="primary-button with-icon"><app-icon name="check" /> {{ draft.id ? 'Potvrdit úpravu' : 'Přidat místo' }}</button>
-                <button type="button" class="with-icon" (click)="closePlaceForm()"><app-icon name="close" /> Zrušit</button>
-              </div>
-            </form>
-          }
-          <div class="route-controls">
-            <button type="button" class="with-icon map-action" (click)="calculateRoute()" [disabled]="isCalculatingRoute || isOptimizing || places.length < 2">
-              <app-icon name="route" /> {{ isCalculatingRoute ? 'Počítám trasu…' : 'Vypočítat trasu autem' }}
-            </button>
-            @if (selectedDay) {
-              <button type="button" (click)="optimizeRoute()" [disabled]="!canOptimize" class="with-icon optimize-button">
-                <app-icon name="sort" /> {{ isOptimizing ? 'Porovnávám trasy…' : 'Optimalizovat pořadí' }}
-              </button>
+            @if (pickingCoordinates) {
+              <p role="status">Klikněte na místo v mapě nebo zadejte souřadnice ručně.</p>
             }
-            @if (routeSummary) {
-              <span role="status">{{ formatDistance(routeSummary.distanceMeters) }} ·
-                {{ formatDuration(routeSummary.durationSeconds) }}</span>
-            }
-          </div>
-          @if (!selectedDay) {
-            <p class="field-hint route-hint">Pro optimalizaci vyberte den cesty.</p>
-          } @else if (places.length < 2 || places.length > maxOptimizedStops) {
-            <p class="field-hint route-hint">Optimalizace je dostupná pro 2 až {{ maxOptimizedStops }} míst za den.</p>
-          }
-          @if (routeError) {
-            <p class="project-error" role="alert">{{ routeError }}</p>
-          }
-          @if (routeMessage) {
-            <p class="save-status" role="status">{{ routeMessage }}</p>
-          }
-          @if (routeComparison; as comparison) {
-            <section class="route-comparison" aria-labelledby="route-comparison-heading">
-              <h3 id="route-comparison-heading">Porovnání pořadí</h3>
-              <p class="route-hint">Odhad jízdy autem mezi zastávkami. Místa s nastaveným časem zůstávají na své pozici.</p>
-              <div class="route-comparison-columns">
-                <div class="route-option">
-                  <h4>Před optimalizací</h4>
-                  <strong class="route-time">{{ formatComparisonDuration(comparison.before.durationSeconds) }}</strong>
-                  <ol>
-                    @for (place of comparison.before.places; track place.id) {
-                      <li>{{ place.name }} @if (place.visitTime) { <small>{{ place.visitTime }}</small> }</li>
-                    }
-                  </ol>
+            @if (placeDraft; as draft) {
+              <form #placeForm class="map-place-form" (ngSubmit)="savePlace()">
+                <h3>{{ draft.id ? 'Upravit místo' : 'Vlastní místo' }}</h3>
+                <label>Název <input name="name" [(ngModel)]="draft.name" required /></label>
+                <label>Adresa <input name="address" [(ngModel)]="draft.address" /></label>
+                <div class="place-actions">
+                  <label>Zeměpisná šířka
+                    <input type="number" name="latitude" step="any" min="-90" max="90"
+                           [(ngModel)]="draft.latitude" required />
+                  </label>
+                  <label>Zeměpisná délka
+                    <input type="number" name="longitude" step="any" min="-180" max="180"
+                           [(ngModel)]="draft.longitude" required />
+                  </label>
                 </div>
-                <div class="route-option route-option-proposed">
-                  <h4>Po optimalizaci</h4>
-                  <strong class="route-time">{{ formatComparisonDuration(comparison.after.durationSeconds) }}</strong>
-                  <ol>
-                    @for (place of comparison.after.places; track place.id) {
-                      <li>{{ place.name }} @if (place.visitTime) { <small>{{ place.visitTime }}</small> }</li>
-                    }
-                  </ol>
-                </div>
-              </div>
-              <div class="route-comparison-actions">
-                @if (comparison.canApply) {
-                  @if (comparison.before.durationSeconds !== null && comparison.after.durationSeconds !== null) {
-                    <span class="route-saving" role="status">Úspora {{ formatComparisonDuration(comparison.before.durationSeconds - comparison.after.durationSeconds) }}</span>
-                  }
-                  <button type="button" class="primary-button with-icon" (click)="applyRouteOrder()"><app-icon name="check" /> Použít nové pořadí</button>
-                } @else {
-                  <span class="route-hint" role="status">{{ comparison.before.durationSeconds === null
-                    ? 'Pro tato místa se nepodařilo najít souvislou trasu autem.'
-                    : 'Pro tento den jsem nenašel rychlejší pořadí.' }}</span>
+                @if (placeError) {
+                  <p class="project-error" role="alert">{{ placeError }}</p>
                 }
-                <button type="button" class="with-icon" (click)="routeComparison = undefined"><app-icon name="close" /> Zavřít porovnání</button>
+                <div class="place-actions">
+                  <button class="primary-button with-icon"><app-icon name="check" /> {{ draft.id ? 'Potvrdit úpravu' : 'Přidat místo' }}</button>
+                  <button type="button" class="with-icon" (click)="closePlaceForm()"><app-icon name="close" /> Zrušit</button>
+                </div>
+              </form>
+            }
+            <div class="route-controls">
+              <button type="button" class="with-icon map-action" (click)="calculateRoute()" [disabled]="isCalculatingRoute || isOptimizing || places.length < 2">
+                <app-icon name="route" /> {{ isCalculatingRoute ? 'Počítám trasu…' : 'Vypočítat trasu autem' }}
+              </button>
+              @if (selectedDay) {
+                <button type="button" (click)="optimizeRoute()" [disabled]="!canOptimize" class="with-icon optimize-button">
+                  <app-icon name="sort" /> {{ isOptimizing ? 'Porovnávám trasy…' : 'Optimalizovat pořadí' }}
+                </button>
+              }
+              @if (routeSummary && !previewVariant) {
+                <span role="status">{{ formatDistance(routeSummary.distanceMeters) }} ·
+                  {{ formatDuration(routeSummary.durationSeconds) }}</span>
+              }
+            </div>
+            @if (!selectedDay) {
+              <p class="field-hint route-hint">Pro optimalizaci vyberte den cesty.</p>
+            } @else if (places.length < 2 || places.length > maxOptimizedStops) {
+              <p class="field-hint route-hint">Optimalizace je dostupná pro 2 až {{ maxOptimizedStops }} míst za den.</p>
+            }
+            @if (routeError) {
+              <p class="project-error" role="alert">{{ routeError }}</p>
+            }
+            @if (routeMessage) {
+              <p class="save-status" role="status">{{ routeMessage }}</p>
+            }
+            @if (routeComparison; as comparison) {
+              <section class="route-comparison" aria-labelledby="route-comparison-heading">
+                <h3 id="route-comparison-heading">Porovnání pořadí</h3>
+                <p class="route-hint">Odhad jízdy autem mezi zastávkami. Místa s nastaveným časem zůstávají na své pozici.</p>
+                <div class="route-comparison-columns">
+                  <div class="route-option" [class.route-option-active]="previewVariant === 'before'">
+                    <h4>Před optimalizací</h4>
+                    <strong class="route-time">{{ formatComparisonDuration(comparison.before.durationSeconds) }}</strong>
+                    <ol>
+                      @for (place of comparison.before.places; track place.id) {
+                        <li>{{ place.name }} @if (place.visitTime) { <small>{{ place.visitTime }}</small> }</li>
+                      }
+                    </ol>
+                    <button type="button" class="with-icon route-preview-button" (click)="previewRoute('before')"
+                            [attr.aria-pressed]="previewVariant === 'before'"
+                            [disabled]="comparison.before.durationSeconds === null">
+                      <app-icon name="route" /> Zobrazit původní trasu
+                    </button>
+                  </div>
+                  <div class="route-option route-option-proposed" [class.route-option-active]="previewVariant === 'after'">
+                    <h4>Po optimalizaci</h4>
+                    <strong class="route-time">{{ formatComparisonDuration(comparison.after.durationSeconds) }}</strong>
+                    <ol>
+                      @for (place of comparison.after.places; track place.id) {
+                        <li>{{ place.name }} @if (place.visitTime) { <small>{{ place.visitTime }}</small> }</li>
+                      }
+                    </ol>
+                    <button type="button" class="with-icon route-preview-button" (click)="previewRoute('after')"
+                            [attr.aria-pressed]="previewVariant === 'after'"
+                            [disabled]="!comparison.canApply">
+                      <app-icon name="route" /> Zobrazit navrženou trasu
+                    </button>
+                  </div>
+                </div>
+                <div class="route-comparison-actions">
+                  @if (comparison.canApply) {
+                    @if (comparison.before.durationSeconds !== null && comparison.after.durationSeconds !== null) {
+                      <span class="route-saving" role="status">Úspora {{ formatComparisonDuration(comparison.before.durationSeconds - comparison.after.durationSeconds) }}</span>
+                    }
+                    <button type="button" class="primary-button with-icon" (click)="applyRouteOrder()" [disabled]="isSaving"><app-icon name="check" /> Použít nové pořadí</button>
+                  } @else {
+                    <span class="route-hint" role="status">{{ comparison.before.durationSeconds === null
+                      ? 'Pro tato místa se nepodařilo najít souvislou trasu autem.'
+                      : 'Pro tento den jsem nenašel rychlejší pořadí.' }}</span>
+                  }
+                  <button type="button" class="with-icon" (click)="closeRouteComparison()"><app-icon name="close" /> Zavřít porovnání</button>
+                </div>
+              </section>
+            }
+            @if (previewVariant) {
+              @if (previewError) {
+                <p class="project-error" role="alert">{{ previewError }}</p>
+              } @else {
+                <p class="map-route-label" [class.map-route-proposed]="previewVariant === 'after'" role="status">
+                  {{ previewLoading ? 'Načítám trasu…' : (previewVariant === 'after' ? 'Navržená trasa' : 'Původní trasa') }}
+                </p>
+              }
+            }
+            <div #routeMap role="region" aria-label="Mapa míst v itineráři" class="itinerary-map"></div>
+            <small>
+              Trasy poskytuje <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener noreferrer">OSRM / FOSSGIS</a>.
+              <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">Opravit mapu</a>
+            </small>
+          </section>
+
+          <section class="selected-places-panel" aria-labelledby="places-heading">
+            <h2 class="with-icon" id="places-heading"><app-icon name="pin" /> {{ selectedDay ? 'Místa na ' + selectedDayLabel : 'Místa bez termínu' }}</h2>
+            @if (places.length) {
+              <ol class="selected-places-list">
+                @for (place of places; track place.id; let index = $index) {
+                  <li class="selected-place plan-stop-card" [attr.data-place-id]="place.id"
+                      [class.drop-target]="dropTarget === place.id">
+                    <div class="place-card-body">
+                      <div class="selected-place-heading">
+                        <button type="button" class="drag-place"
+                                [disabled]="places.length < 2"
+                                title="Přetáhnout místo"
+                                [attr.aria-label]="'Přetáhnout ' + place.name"
+                                (pointerdown)="startDrag($event, place.id)"
+                                (pointermove)="dragOver($event)"
+                                (pointerup)="endDrag($event)"
+                                (lostpointercapture)="cancelDrag()">⠿</button>
+                        <span class="place-number">{{ index + 1 }}</span>
+                        <button type="button" class="place-name" (click)="focusPlace(place)">{{ place.name }}</button>
+                      </div>
+                      @if (place.address) {
+                        <small>{{ place.address }}</small>
+                      }
+                      <div class="place-actions">
+                        <button class="with-icon" (click)="editPlace(place)"><app-icon name="edit" /> Upravit</button>
+                        <button class="with-icon quiet-danger" (click)="removePlace(place.id)"><app-icon name="remove" /> Odebrat</button>
+                        @if (places.length > 1) {
+                          <label>Pořadí
+                            <select [ngModel]="index" (ngModelChange)="movePlace(place.id, $event)"
+                                    [attr.aria-label]="'Pořadí: ' + place.name">
+                              @for (item of places; track item.id; let position = $index) {
+                                <option [ngValue]="position">{{ position + 1 }}</option>
+                              }
+                            </select>
+                          </label>
+                        }
+                      </div>
+                      <div class="place-schedule">
+                        <label>Den
+                          <select [ngModel]="selectedDay" (ngModelChange)="assignPlace(place, $event)"
+                                  [attr.aria-label]="'Den: ' + place.name">
+                            <option value="">Bez termínu</option>
+                            @for (day of tripDays; track day) {
+                              <option [value]="day">{{ formatDay(day) }}</option>
+                            }
+                          </select>
+                        </label>
+                        @if (selectedDay) {
+                          <label>Čas návštěvy
+                            <input type="time" [ngModel]="place.visitTime ?? ''"
+                                   (ngModelChange)="setVisitTime(place, $event)"
+                                   [attr.aria-label]="'Čas návštěvy: ' + place.name" />
+                          </label>
+                        }
+                      </div>
+                      @if (openStreetMapUrl(place); as url) {
+                        <a class="source-link" [href]="url" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
+                      }
+                      @if (place.wikipedia) {
+                        <button
+                          (click)="toggleWikipediaSummary(place.id)"
+                          [attr.aria-expanded]="!collapsedWikipediaPlaceIds.has(place.id)"
+                        >
+                          {{ collapsedWikipediaPlaceIds.has(place.id) ? 'Zobrazit informace' : 'Skrýt informace' }}
+                        </button>
+                        @if (!collapsedWikipediaPlaceIds.has(place.id)) {
+                          <p>{{ place.wikipedia.extract }}</p>
+                          <a [href]="place.wikipedia.url" target="_blank" rel="noopener noreferrer">
+                            {{ place.wikipedia.title }} – Wikipedia
+                          </a>.
+                          <small>
+                            Text Wikipedie je dostupný pod licencí
+                            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">
+                              CC BY-SA 4.0
+                            </a>.
+                          </small>
+                        }
+                      } @else {
+                        <button
+                          (click)="loadWikipediaSummary(place)"
+                          [disabled]="wikiLoadingPlaceId === place.id"
+                        >
+                          {{ wikiLoadingPlaceId === place.id ? 'Načítám Wikipedii…' : 'Informace z Wikipedie' }}
+                        </button>
+                      }
+                      @if (wikiMessages[place.id]) {
+                        <p role="status">{{ wikiMessages[place.id] }}</p>
+                      }
+
+                    </div>
+                    <app-place-photo [photo]="place.photo" [placeName]="place.name" />
+                  </li>
+                }
+              </ol>
+            } @else {
+              <div class="places-empty">
+                <strong>{{ selectedDay ? 'Tento den zatím nemá žádná místa.' : 'Zatím žádná místa bez termínu.' }}</strong>
+                <p>Přidejte místo z výsledků nebo přímo z mapy.</p>
               </div>
-            </section>
-          }
-          <div #routeMap role="region" aria-label="Mapa míst v itineráři" class="itinerary-map"></div>
-          <small>
-            Trasy poskytuje <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener noreferrer">OSRM / FOSSGIS</a>.
-            <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">Opravit mapu</a>
-          </small>
-        </section>
+            }
+          </section>
+        </div>
       </div>
     }
   }

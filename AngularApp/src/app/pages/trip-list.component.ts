@@ -1,12 +1,16 @@
-import { Component } from '@angular/core';
+import { Component, effect, signal } from '@angular/core';
 import { Router, RouterModule } from '@angular/router';
 import { IconComponent } from '../ui/icon.component';
+import { PlacePhotoComponent } from '../ui/place-photo.component';
+import { ItineraryPlace, PlacePhoto } from '../models/osm-place';
+import { DEFAULT_TRIP_COVER, firstTripPlace, tripDisplayTitle } from '../models/trip';
+import { PlacePhotoService } from '../services/place-photo.service';
 import { TripStore } from '../store/trip.store';
 
 @Component({
   selector: 'trip-list',
   standalone: true,
-  imports: [RouterModule, IconComponent],
+  imports: [RouterModule, IconComponent, PlacePhotoComponent],
   template: `
     <section class="projects-page">
       <header class="projects-header">
@@ -26,15 +30,13 @@ import { TripStore } from '../store/trip.store';
       } @else if (store.hasTrips()) {
         <div class="project-grid">
           @for (trip of store.trips(); track trip.id) {
+            @let firstPlace = firstPlaceIn(trip);
+            @let title = titleOf(trip);
             <article class="project-card">
-              <img
-                class="project-cover"
-                [src]="trip.imageUrl || defaultCover"
-                [alt]="'Obrázek projektu ' + trip.title"
-                (error)="useFallbackImage($event)"
-              />
+              <app-place-photo class="project-card-photo" [photo]="coverOf(firstPlace)"
+                [placeName]="firstPlace?.name ?? title" [fallbackSrc]="defaultCover" />
               <div class="project-card-content">
-                <h2>{{ trip.title }}</h2>
+                <h2>{{ title }}</h2>
                 <p class="project-dates">
                   {{ formatDate(trip.startDate) }} – {{ formatDate(trip.endDate) }}
                 </p>
@@ -47,7 +49,7 @@ import { TripStore } from '../store/trip.store';
                     class="secondary-button with-icon quiet-danger"
                     (click)="del(trip.id)"
                     [disabled]="store.loading()"
-                    [attr.aria-label]="'Odstranit projekt ' + trip.title"
+                    [attr.aria-label]="'Odstranit projekt ' + title"
                   ><app-icon name="remove" /> Odstranit</button>
                 </div>
               </div>
@@ -68,11 +70,30 @@ import { TripStore } from '../store/trip.store';
   `,
 })
 export class TripListComponent {
-  readonly defaultCover = 'trip-cover.svg';
+  readonly defaultCover = DEFAULT_TRIP_COVER;
+  readonly firstPlaceIn = firstTripPlace;
+  readonly titleOf = tripDisplayTitle;
+  private readonly loadedCovers = signal(new Map<ItineraryPlace, PlacePhoto>());
   storageError = '';
   isCreating = false;
 
-  constructor(public store: TripStore, private router: Router) {}
+  constructor(public store: TripStore, private router: Router, private placePhotos: PlacePhotoService) {
+    effect(onCleanup => {
+      const missing = this.store.trips().flatMap(trip => {
+        const first = firstTripPlace(trip);
+        return first && !first.photo ? [first] : [];
+      });
+      this.loadedCovers.set(new Map());
+      const request = this.placePhotos.loadSaved(missing).subscribe(photos => {
+        this.loadedCovers.update(covers => new Map([...covers, ...photos]));
+      });
+      onCleanup(() => request.unsubscribe());
+    });
+  }
+
+  coverOf(place?: ItineraryPlace): PlacePhoto | null | undefined {
+    return place && (place.photo ?? this.loadedCovers().get(place));
+  }
 
   async create() {
     if (this.isCreating) return;
@@ -101,12 +122,5 @@ export class TripListComponent {
     const [year, month, day] = value.split('-').map(Number);
     if (!year || !month || !day) return value;
     return new Date(year, month - 1, day).toLocaleDateString('cs-CZ');
-  }
-
-  useFallbackImage(event: Event) {
-    const image = event.currentTarget;
-    if (image instanceof HTMLImageElement && !image.src.endsWith(this.defaultCover)) {
-      image.src = this.defaultCover;
-    }
   }
 }

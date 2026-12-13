@@ -1,6 +1,6 @@
 import { createId } from '../models/id';
 import { Injectable, computed, signal } from '@angular/core';
-import { Trip } from '../models/trip';
+import { DEFAULT_TRIP_TITLE, Trip } from '../models/trip';
 import { MauiBridgeService } from '../services/maui-bridge.service';
 
 const KEY = 'itinerary.trips.v1';
@@ -26,11 +26,10 @@ export class TripStore {
       .map(value => String(value).padStart(2, '0')).join('-');
     const trip: Trip = {
       id: createId(),
-      title: 'Nový itinerář',
+      title: DEFAULT_TRIP_TITLE,
       startDate: today,
       endDate: today,
       description: 'Nový výlet čeká na naplánování.',
-      imageUrl: 'trip-cover.svg',
       destinations: [],
       places: [],
       tasks: [],
@@ -87,10 +86,7 @@ export class TripStore {
         }
         const trips = await this.database.initialize(legacyTrips);
         if (legacyTrips.length) localStorage.removeItem(KEY);
-        this._trips.set(trips.map(trip => ({
-          ...trip,
-          imageUrl: trip.imageUrl === '/trip-cover.svg' ? 'trip-cover.svg' : trip.imageUrl,
-        })));
+        this._trips.set(trips);
       } else if (typeof localStorage !== 'undefined') {
         this._trips.set(this.readFromLocalStorage());
       } else {
@@ -131,7 +127,6 @@ export class TripStore {
     return data.map(trip => ({
       ...trip,
       description: trip.description ?? trip.notes ?? '',
-      imageUrl: trip.imageUrl === '/trip-cover.svg' ? 'trip-cover.svg' : trip.imageUrl || 'trip-cover.svg',
       destinations: trip.destinations ?? [],
       places: trip.places ?? [],
       tasks: trip.tasks ?? [],

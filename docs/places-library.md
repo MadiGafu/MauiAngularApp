@@ -60,14 +60,21 @@ značku otevře nabídku Upravit a Odebrat. Podklad se přepíná mezi uliční
 a terénní mapou. Body se řadí přetažením úchytu u názvu nebo volbou čísla
 v poli Pořadí. Změny se zapíší tlačítkem Uložit itinerář.
 
-Dny se vytvoří podle termínu cesty. U místa lze vybrat den a zadat čas
-návštěvy. Pole Bez termínu slouží pro místa čekající na zařazení.
-Mapa zobrazuje místa z právě otevřeného dne nebo seznamu.
+Dny se vytvoří podle termínu v horní části plánu cesty. Pod mapou je seznam
+zastávek právě otevřeného dne. U místa lze vybrat den a zadat čas návštěvy.
+Pole Bez termínu slouží pro místa čekající na zařazení. Výsledky hledání mají
+vlastní posuvný seznam, ve kterém jsou najednou vidět tři karty.
+
+Obálka cesty používá fotografii první zastávky prvního naplánovaného dne.
+Pokud den ještě není vybraný u žádné zastávky, použije se první místo ze seznamu.
+Pokud místo nemá fotografii, zobrazí se výchozí obrázek. Výchozí název se stejnou
+zastávkou doplní na „Itinerář do …“. Vlastní název zůstává zachovaný.
 
 Optimalizace pro 2 až 12 zastávek používá matici dob jízdy OSRM. Hledá
 nejkratší celkovou dobu jízdy ve zvoleném dni. Místa se zadaným časem
 zůstávají na své pozici. Editor zobrazí pořadí, odhad doby jízdy před
-a po optimalizaci a případnou úsporu. Nové pořadí lze potvrdit tlačítkem
+a po optimalizaci a případnou úsporu. Oba průběhy lze přepínat na mapě
+včetně čísel zastávek. Nové pořadí lze potvrdit tlačítkem
 Použít nové pořadí a zapsat tlačítkem Uložit itinerář. Samotný výpočet
 neověřuje, zda se lze na místo dostavit v zadaný čas.
 

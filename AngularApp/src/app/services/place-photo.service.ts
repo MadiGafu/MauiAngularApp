@@ -118,7 +118,7 @@ export class PlacePhotoService {
 
   private commonsPhotos(titles: string[]) {
     return this.pages('commons.wikimedia.org', titles, {
-      prop: 'imageinfo', iiprop: 'url|extmetadata', iiurlwidth: '240',
+      prop: 'imageinfo', iiprop: 'url|extmetadata', iiurlwidth: '480',
       iiextmetadatafilter: 'Artist|Credit|LicenseShortName|LicenseUrl|AttributionRequired',
     }, page => {
       const info = page.imageinfo?.[0];

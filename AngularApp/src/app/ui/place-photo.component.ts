@@ -21,6 +21,8 @@ import { IconComponent } from './icon.component';
             {{ image.license }}
           </a>
         </figcaption>
+      } @else if (fallbackSrc(); as fallback) {
+        <img class="project-cover" [src]="fallback" alt="" loading="lazy" />
       } @else {
         <div class="photo-frame photo-placeholder" aria-hidden="true"><app-icon name="pin" /></div>
       }
@@ -30,5 +32,6 @@ import { IconComponent } from './icon.component';
 export class PlacePhotoComponent {
   readonly photo = input<PlacePhoto | null>();
   readonly placeName = input.required<string>();
+  readonly fallbackSrc = input<string>();
   readonly failedUrl = signal<string | null>(null);
 }

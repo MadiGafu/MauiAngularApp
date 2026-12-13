@@ -138,6 +138,19 @@ button:disabled {
   background: #e8efe9;
 }
 
+.project-card-photo {
+  display: block;
+}
+
+.project-card-photo .photo-frame {
+  height: 190px;
+  border-radius: 0;
+}
+
+.project-card-photo figcaption {
+  padding: 0 18px;
+}
+
 .project-card-content {
   padding: 18px;
 }
@@ -207,32 +220,6 @@ button:disabled {
 
 .project-error {
   color: #b00020;
-}
-
-.editor-project-cover {
-  display: block;
-  width: min(100%, 360px);
-  height: 180px;
-  margin: 8px 0 20px;
-  border-radius: 10px;
-  object-fit: cover;
-  background: #e8efe9;
-}
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  clip-path: inset(50%);
-}
-
-.image-picker-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .app-header {
@@ -350,7 +337,9 @@ button:disabled {
 }
 
 .trip-detail,
+.trip-dates,
 .trip-days,
+.place-search-panel,
 .selected-places-panel,
 .trip-map-panel {
   background: var(--paper);
@@ -374,6 +363,7 @@ button:disabled {
 .trip-detail input:not([type="checkbox"]),
 .trip-detail textarea,
 .map-place-form input,
+.trip-date-fields input,
 .place-search input,
 .map-toolbar select,
 .place-actions select,
@@ -406,11 +396,19 @@ button:disabled {
 }
 
 .search-results {
+  --result-height: 9rem;
+  --result-gap: 8px;
   display: grid;
-  gap: 8px;
+  grid-auto-rows: var(--result-height);
+  gap: var(--result-gap);
+  max-height: calc(3 * var(--result-height) + 2 * var(--result-gap) + 8px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
   list-style: none;
-  margin: 12px 0 17px;
-  padding: 0;
+  margin: 10px -4px 0;
+  padding: 4px;
 }
 
 .search-result-card,
@@ -437,6 +435,18 @@ button:disabled {
   line-height: 1.3;
 }
 
+.search-result-content {
+  min-width: 0;
+}
+
+.search-result-content > strong,
+.result-address,
+.search-extract {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .result-type {
   display: inline-block;
   margin-bottom: 4px;
@@ -457,8 +467,8 @@ button:disabled {
 }
 
 .result-actions {
-  gap: 4px 8px;
-  margin-top: 6px;
+  gap: 2px 6px;
+  margin-top: 3px;
 }
 
 .result-add {
@@ -520,6 +530,8 @@ button:disabled {
 }
 
 .selected-places-panel h2,
+.place-search-panel h2,
+.trip-dates h2,
 .map-toolbar h2 {
   font-size: 1.12rem;
   margin: 0 0 8px;
@@ -557,17 +569,43 @@ button:disabled {
   grid-template-columns: minmax(310px, 1fr) minmax(0, 1.65fr);
   gap: 18px;
   align-items: start;
-  margin-top: 20px;
+  margin-top: 14px;
+}
+
+.trip-workspace {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.trip-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 16px;
+}
+
+.trip-dates h2 {
+  margin: 0;
+}
+
+.trip-date-fields,
+.trip-date-fields label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.trip-date-fields label {
+  color: var(--muted);
+  font-size: .88rem;
 }
 
 .selected-places-panel,
 .trip-map-panel {
   min-width: 0;
-}
-
-.trip-map-panel {
-  position: sticky;
-  top: 12px;
 }
 
 .selected-places-list {
@@ -765,14 +803,15 @@ button:disabled {
   font-size: .79rem;
 }
 
+.result-actions a {
+  margin: 0;
+  font-size: .74rem;
+}
+
 .search-extract {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  margin: 6px 0 0;
+  margin: 3px 0;
   color: #48635a;
-  font-size: .86rem;
+  font-size: .8rem;
 }
 
 .places-empty {
@@ -831,6 +870,10 @@ button:disabled {
 }
 
 .route-option {
+  --preview-color: #1769aa;
+  --preview-background: #e4f0fa;
+  display: flex;
+  flex-direction: column;
   padding: 12px;
   border: 1px solid #dce5e1;
   border-radius: 10px;
@@ -839,8 +882,40 @@ button:disabled {
 }
 
 .route-option-proposed {
+  --preview-color: #15735b;
+  --preview-background: #d6efe3;
   border-color: #b7d9c8;
   background: #e8f5ee;
+}
+
+.route-option-active {
+  border-color: var(--preview-color);
+  box-shadow: inset 0 0 0 1px var(--preview-color);
+}
+
+.route-preview-button {
+  align-self: flex-start;
+  margin-top: auto;
+  color: var(--preview-color);
+  background: var(--preview-background);
+  font-size: .83rem;
+  text-align: left;
+}
+
+.route-preview-button[aria-pressed="true"] {
+  color: #fff;
+  background: var(--preview-color);
+}
+
+.map-route-label {
+  margin: 0 0 8px;
+  color: #1769aa;
+  font-size: .87rem;
+  font-weight: 650;
+}
+
+.map-route-proposed {
+  color: #15735b;
 }
 
 .route-option h4 {
@@ -855,7 +930,9 @@ button:disabled {
 }
 
 .route-option ol {
-  margin: 8px 0 0;
+  max-height: 9rem;
+  overflow-y: auto;
+  margin: 8px 0 10px;
   padding-left: 1.45rem;
   font-size: .9rem;
 }
@@ -902,10 +979,6 @@ button:disabled {
 
   .places-map-layout {
     grid-template-columns: 1fr;
-  }
-
-  .trip-map-panel {
-    position: static;
   }
 
   .itinerary-map {

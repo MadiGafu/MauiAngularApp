@@ -1,5 +1,4 @@
 ﻿using Microsoft.Maui.Controls;
-using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
 using MyMauiApp.Data;
 using PlacesLibrary.Providers;
@@ -66,12 +65,6 @@ public partial class MainPage : ContentPage
             platformView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "appassets.example",
                 assetsDirectory,
-                CoreWebView2HostResourceAccessKind.Allow);
-            var tripImagesDirectory = Path.Combine(FileSystem.AppDataDirectory, "trip-images");
-            Directory.CreateDirectory(tripImagesDirectory);
-            platformView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                "tripimages.example",
-                tripImagesDirectory,
                 CoreWebView2HostResourceAccessKind.Allow);
             platformView.CoreWebView2.WebMessageReceived -= OnWindowsMessageReceived;
             platformView.CoreWebView2.WebMessageReceived += OnWindowsMessageReceived;
@@ -220,8 +213,6 @@ public partial class MainPage : ContentPage
             case "deleteTrip":
                 await _tripDatabase.DeleteTripAsync(RequiredText(payload, "tripId"));
                 return true;
-            case "pickTripImage":
-                return await PickTripImageAsync();
             case "searchPlaces":
                 return await _places.SearchAsync(RequiredText(payload, "query"));
             case "findPlaceWikipedia":
@@ -251,93 +242,6 @@ public partial class MainPage : ContentPage
 
     private static string? OptionalText(JsonElement payload, string property) =>
         payload.TryGetProperty(property, out var value) ? value.GetString() : null;
-
-    private static async Task<string?> PickTripImageAsync()
-    {
-        var image = await FilePicker.Default.PickAsync(new PickOptions
-        {
-            PickerTitle = "Vyberte obrázek projektu",
-            FileTypes = FilePickerFileType.Images,
-        });
-        if (image is null)
-        {
-            return null;
-        }
-
-        var extension = Path.GetExtension(image.FileName).ToLowerInvariant();
-        var contentType = extension switch
-        {
-            ".jpg" or ".jpeg" => "image/jpeg",
-            ".png" => "image/png",
-            ".webp" => "image/webp",
-            _ => throw new InvalidOperationException("Vyberte obrázek ve formátu JPG, PNG nebo WebP."),
-        };
-        var isWindows = DeviceInfo.Platform == DevicePlatform.WinUI;
-        var maximumImageSize = isWindows ? 12L * 1024 * 1024 : 2L * 1024 * 1024;
-        await using var source = await image.OpenReadAsync();
-        if (!isWindows)
-        {
-            using var imageBytes = new MemoryStream();
-            var buffer = new byte[81920];
-            long totalBytes = 0;
-            int bytesRead;
-            while ((bytesRead = await source.ReadAsync(buffer)) > 0)
-            {
-                totalBytes += bytesRead;
-                if (totalBytes > maximumImageSize)
-                {
-                    throw new InvalidOperationException("Obrázek je příliš velký. Maximální velikost je 2 MB.");
-                }
-                await imageBytes.WriteAsync(buffer.AsMemory(0, bytesRead));
-            }
-
-            return $"data:{contentType};base64,{Convert.ToBase64String(imageBytes.ToArray())}";
-        }
-
-        var imagesDirectory = Path.Combine(FileSystem.AppDataDirectory, "trip-images");
-        Directory.CreateDirectory(imagesDirectory);
-        var fileName = $"{Guid.NewGuid():N}{extension}";
-        var destinationPath = Path.Combine(imagesDirectory, fileName);
-        var temporaryPath = destinationPath + ".tmp";
-
-        try
-        {
-            await using (var destination = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                81920,
-                useAsync: true))
-            {
-                var buffer = new byte[81920];
-                long totalBytes = 0;
-                int bytesRead;
-                while ((bytesRead = await source.ReadAsync(buffer)) > 0)
-                {
-                    totalBytes += bytesRead;
-                    if (totalBytes > maximumImageSize)
-                    {
-                        throw new InvalidOperationException("Obrázek je příliš velký. Maximální velikost je 12 MB.");
-                    }
-                    await destination.WriteAsync(buffer.AsMemory(0, bytesRead));
-                }
-                await destination.FlushAsync();
-
-            }
-
-            File.Move(temporaryPath, destinationPath);
-            return $"https://tripimages.example/{Uri.EscapeDataString(fileName)}";
-        }
-        catch
-        {
-            if (File.Exists(temporaryPath))
-            {
-                File.Delete(temporaryPath);
-            }
-            throw;
-        }
-    }
 
     private void SendToAngular(object response)
     {

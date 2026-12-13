@@ -1,5 +1,13 @@
 # Přehled změn
 
+## Přehlednější plán cesty a náhled tras
+
+- Ve vyhledávání jsou najednou vidět tři výsledky. Další se zobrazí po posunutí seznamu.
+- Termín cesty jsem přesunul na začátek záložky **Plán cesty**. Seznam zastávek je teď vpravo pod mapou.
+- Obálka cesty se vybírá podle fotky první zastávky. Když fotka chybí, zobrazí se výchozí obrázek.
+- Cesta s výchozím názvem dostane název podle první zastávky, třeba **Itinerář do Zoo Praha**. Vlastní název zůstává.
+- Při porovnání tras se dá na mapě přepínat mezi původní a navrženou trasou. Mění se i čísla zastávek. Nové pořadí se použije po potvrzení.
+
 ## Úpravy plánovače cest a optimalizace tras
 
 Změny v commitu `b524052`.
